@@ -38,6 +38,14 @@ Coverage:
       record normalizes task ids; the template carries the
       --browser-task recording discipline and the wall-clock
       browser-task bound.
+  (r) PRESUMED-DEAD WORKERS (the user, Nov 28, 2026 — "Fix this
+      bug in code"): the verdict names presumed_dead_workers —
+      not ended, heartbeat at least presumed_dead_minutes old,
+      not progress-alive. A fresh heartbeat, a progressing
+      browser task, or an ended (tombstoned) worker is NEVER
+      presumed dead; a merely stale heartbeat (past the liveness
+      line, under the dead line) is not either; a ceiling-expired
+      task with a stale heartbeat IS.
 """
 from __future__ import annotations
 
@@ -416,6 +424,60 @@ def main() -> int:
           _tasks2["task-9"]["started_at"]
           == "2026-11-06T10:00:00+00:00"
           and _tasks2["task-9"]["step_count"] == 6)
+
+    # PRESUMED-DEAD WORKERS (the user, Nov 28, 2026 — "Fix this
+    # bug in code"): the death judgment lives in the verdict, so
+    # the guardian can stop a frozen run itself instead of the
+    # main chat doing it by hand. The dead line (90) sits far
+    # above the liveness stale line, and progress-alive or ended
+    # workers are excluded outright.
+    RULES_PD = {"supervisor": {
+        "heartbeat_stale_minutes": 20,
+        "launch_claim_ttl_minutes": 15,
+        "max_parallel_workers": 3,
+        "browser_progress_stale_minutes": 15,
+        "browser_progress_check_fresh_minutes": 40,
+        "browser_task_hard_ceiling_minutes": 120,
+        "presumed_dead_minutes": 90}}
+
+    check("r1 fresh heartbeat -> never presumed dead",
+          v(status(), RULES_PD, NOW, hb(5), {})
+          ["presumed_dead_workers"] == [])
+    _r2 = v(status(), RULES_PD, NOW, hb_task(150, "task-1"), {},
+            {"task-1": prog_started(30)})
+    check("r2 progressing browser task -> never presumed dead",
+          _r2["presumed_dead_workers"] == []
+          and _r2["progress_alive_workers"] == ["worker-a"],
+          str(_r2.get("presumed_dead_workers")))
+    check("r3 ended (tombstoned) worker -> never presumed dead",
+          v(status(), RULES_PD, NOW, hb(300, ended=True), {})
+          ["presumed_dead_workers"] == [])
+    check("r4 stale heartbeat + no progress + not ended -> "
+          "presumed dead",
+          v(status(), RULES_PD, NOW, hb(120), {})
+          ["presumed_dead_workers"] == ["worker-a"])
+    _r5 = v(status(), RULES_PD, NOW, hb_task(150, "task-1"), {},
+            {"task-1": prog_started(150)})
+    check("r5 ceiling-expired task + stale heartbeat -> "
+          "presumed dead",
+          _r5["presumed_dead_workers"] == ["worker-a"]
+          and _r5["ceiling_expired_workers"] == ["worker-a"],
+          str(_r5.get("presumed_dead_workers")))
+    check("r6 stale past the liveness line but under the dead "
+          "line -> not presumed dead",
+          v(status(), RULES_PD, NOW, hb(60), {})
+          ["presumed_dead_workers"] == [])
+    check("r7 pure helper agrees with the verdict field",
+          supervisor.presumed_dead_workers(
+              supervisor.worker_liveness(
+                  [hb(120), hb(5, run="worker-b"),
+                   hb(300, run="worker-c", ended=True)],
+                  "2026-11-06", NOW, RULES_PD, None),
+              RULES_PD) == ["worker-a"])
+    check("r8 real config: dead line set and above the stale line",
+          _sup_cfg.get("presumed_dead_minutes") is not None
+          and float(_sup_cfg["presumed_dead_minutes"])
+          > float(_sup_cfg["heartbeat_stale_minutes"]))
 
     if FAILS:
         print(f"\n{len(FAILS)} FAILURE(S): {FAILS}")

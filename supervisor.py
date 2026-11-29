@@ -55,6 +55,26 @@ the heartbeat rules. The age comes from the bridge entry's
 started_at (the task's muse.db created_at); an entry with no
 recorded start cannot be ceiling-judged.
 
+PRESUMED-DEAD WORKERS (the user, Nov 28, 2026 — "Fix this bug in
+code"): a worker whose run truly froze mid-flight never writes a
+tombstone and never heartbeats again, so its cron run stays "in
+flight" forever and the guardian's Step 2(a) cron check refused
+to launch replacements over the unaccounted run — the main chat
+stopped frozen workers by hand six times on Nov 28 alone
+(0352-c, 0552, 0726-b, 0726, 1222, 1326-b). The death judgment
+now lives HERE, in code: the verdict carries
+presumed_dead_workers — workers of the open window that have NOT
+ended (no tombstone), whose heartbeat is older than
+supervisor.presumed_dead_minutes (90 — deliberately far above
+the 45-minute liveness stale line and the 60-minute stall span,
+so no slow-but-healthy worker can ever qualify), and that are
+not progress-alive (no progressing browser task per the bridge,
+or the task is past the hard ceiling). The guardian's Step 2(a)
+stops a run the code has named presumed dead with cron.stop and
+proceeds with the launch in the same pass; a run NOT named here
+still blocks exactly as before. A worker with a fresh heartbeat
+or a progressing task NEVER appears in this list.
+
 The verdict (one JSON line):
   LAUNCH         window open, target unmet, no stopping friction, and at
                  least one worker slot free — carries launch_slots
@@ -325,6 +345,23 @@ def worker_liveness(hbs_raw: list, window_date: str, now: datetime,
     return out
 
 
+def presumed_dead_workers(hbs: list, rules: dict) -> list:
+    """The code's death judgment over worker_liveness output (the
+    user, Nov 28, 2026): sorted run names of workers that have NOT
+    ended, are NOT live by either signal (fresh heartbeat or
+    progressing browser task), and whose heartbeat age is at least
+    supervisor.presumed_dead_minutes. Ceiling-expired workers
+    qualify on the same terms — progress_alive is already False
+    for them, so a stale heartbeat is all they have left. Pure —
+    unit-testable."""
+    sup_rules = rules.get("supervisor") or {}
+    dead_min = float(sup_rules.get("presumed_dead_minutes", 90))
+    return sorted(
+        h["run"] for h in hbs
+        if h.get("run") and not h["ended"] and not h["live"]
+        and not h["progress_alive"] and h["age"] >= dead_min)
+
+
 def verdict_for(status: dict, rules: dict, now: datetime,
                 hb, sup: dict, progress: dict | None = None) -> dict:
     """Pure verdict from spine status + heartbeats + supervisor
@@ -341,6 +378,7 @@ def verdict_for(status: dict, rules: dict, now: datetime,
     verified = status["verified_total"]
     sup_rules = rules.get("supervisor") or {}
     stale_min = float(sup_rules.get("heartbeat_stale_minutes", 20))
+    dead_min = float(sup_rules.get("presumed_dead_minutes", 90))
     ttl_min = float(sup_rules.get("launch_claim_ttl_minutes", 15))
     max_par = int(sup_rules.get("max_parallel_workers", 1) or 1)
     hbs = worker_liveness(_hb_list(hb), w["date"], now, rules,
@@ -405,6 +443,9 @@ def verdict_for(status: dict, rules: dict, now: datetime,
             "ceiling_expired_workers": sorted(
                 h["run"] for h in hbs
                 if h["ceiling_expired"] and h["run"]),
+            "presumed_dead_workers": presumed_dead_workers(
+                hbs, rules),
+            "presumed_dead_minutes": dead_min,
             "pending_claims": [p["job"] for p in pending],
             "max_parallel_workers": max_par,
             "heartbeat_stale_minutes": stale_min,

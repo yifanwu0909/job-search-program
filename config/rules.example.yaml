@@ -1394,6 +1394,25 @@ supervisor:
   # started_at; a bridge entry with no recorded start cannot be
   # ceiling-judged, so progress rules apply to it unchanged.
   browser_task_hard_ceiling_minutes: 120
+  # PRESUMED-DEAD WORKERS (design note): a worker whose run truly
+  # froze mid-flight never writes its tombstone and never
+  # heartbeats again, so its cron run stays "in flight" for
+  # hours and the guardian's Step 2(a) cron check would refuse
+  # to launch replacements over the unaccounted run. The death
+  # judgment lives in code: supervisor.py's verdict carries
+  # presumed_dead_workers — workers of the open window that
+  # have NOT ended, whose heartbeat is at least this many
+  # minutes old, and that are not progress-alive (no
+  # progressing browser task, or the task is past the hard
+  # ceiling above). The guardian stops a run the code names
+  # presumed dead with cron.stop and proceeds with the launch
+  # in the same pass; a run NOT named still blocks. 90 is
+  # deliberately far above the 45-minute liveness stale line
+  # and the 60-minute stall span (guardian.stall_span_minutes):
+  # a slow-but-healthy worker — fresh heartbeat within 45, or
+  # any progressing browser task within the ceiling — can
+  # never qualify.
+  presumed_dead_minutes: 90
   # WORKERS RUN BACK TO BACK (design note): a worker keeps flying applications one after
   # another, following the next order spine.py record hands back
   # after every outcome (the keep-going loop in flow:), and ends
