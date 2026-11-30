@@ -76,11 +76,36 @@ INVITE_EVENT_KEYS = {
     # one reading of LinkedIn's Sent-People counter: phase start|end of
     # a day's outreach run; mark == "backfill" on seeded readings.
     "invite_counter": {"day", "phase", "counter", "mark"},
+    # POOL-FIRST events (the user, Nov 30, 2026 — "replenish enough
+    # before the sending; fix this in code"): one code-ACCEPTED target
+    # entering the day's pool. Written only by `spine.py invite
+    # targets` for the rows it accepts, so the pool is a code record,
+    # not run prose. `round` is the finding round that produced the
+    # person (packet-level), feeding the exhaustion arithmetic.
+    "invite_target_accepted": {"who", "day", "company", "role",
+                               "source", "replenishment", "round"},
+    # one pool member removed WITHOUT a send, at profile verification
+    # (already pending beyond the book's knowledge, already a
+    # connection, employer mismatch, dead profile, left the company).
+    # Written via `spine.py invite skip`; the reason is the run's
+    # short code for what the profile showed.
+    "invite_skip": {"who", "day", "reason", "company"},
+    # one contacto FINDING round: how many postings were worked and
+    # how many candidates contacto returned, and which region arm
+    # (applied | ca | us). Written via `spine.py invite round`.
+    # Together with the per-round accepted counts these are the ONLY
+    # evidence an exhaustion claim may rest on (invitations.
+    # compute_pool).
+    "invite_finding_round": {"day", "round", "postings", "candidates",
+                             "region"},
 }
 INVITE_REQUIRED_KEYS = {
     "invite_sent": {"who", "day", "note", "source"},
     "invite_backfill": {"day", "n", "mark"},
     "invite_counter": {"day", "phase", "counter"},
+    "invite_target_accepted": {"who", "day", "source"},
+    "invite_skip": {"who", "day", "reason"},
+    "invite_finding_round": {"day", "round"},
 }
 
 SOURCES = ("LINKEDIN", "JOBRIGHT", "INDEED", "LINKEDIN_ALERT", "CAREEROPS")

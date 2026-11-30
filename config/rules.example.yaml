@@ -552,6 +552,33 @@ invitations:
                                  # not prose mysteries (the counter is flaky: Nov 10, 2026 it opened
                                  # 1,174 after Nov 9 closed 1,178). A duplicate person+date record is
                                  # REFUSED by code, like counting.idempotent_records above.
+  pool_first:                    # POOL BEFORE SENDING (Wu, Nov 30, 2026 \u2014 \"Why don't u
+                                 # replenish enough before the sending? Fix this in code\"): the
+                                 # Nov 30, 2026 run interleaved finding and sending, code
+                                 # accepted 39 people, and 16 burned at profile verification
+                                 # (11 already Pending from earlier days) after finding had
+                                 # stopped \u2014 the day closed at 23 of 30. Now enforced in
+                                 # code (program/invitations.py compute_pool): (1) finding
+                                 # rounds run FIRST and every code-accepted target is
+                                 # recorded into the day's pool; (2) code refuses anyone
+                                 # already invited on any earlier day, already in today's
+                                 # pool, or already skipped today; (3) sending may not
+                                 # start until the pool verdict is POOL_READY \u2014 the pool
+                                 # covers the remaining quota x (1 + buffer_fraction),
+                                 # because verification always burns part of the pool;
+                                 # (4) profile-verification skips are recorded back
+                                 # (`invite skip`) so code watches the pool shrink, and a
+                                 # pool that drops below the need mid-sending sends the
+                                 # run back to finding; (5) a run may end short ONLY on
+                                 # the code verdict EXHAUSTED \u2014 at least
+                                 # min_finding_rounds_before_exhaustion recorded finding
+                                 # rounds (`invite round`) today AND the most recent
+                                 # dry_rounds_before_exhaustion rounds each added zero
+                                 # new accepted targets. \"Pool exhausted\" as run prose
+                                 # is no longer a stopping reason.
+    buffer_fraction: 0.5
+    min_finding_rounds_before_exhaustion: 4
+    dry_rounds_before_exhaustion: 2
   hiring_contacts:               # HIRING-CONTACT TARGETING (design note): the people for each applied
                                  # role are found with the career-ops skill's CONTACTO mode
                                  # (steps 0–3 only; people + LinkedIn profile link; its message

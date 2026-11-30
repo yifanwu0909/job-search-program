@@ -348,6 +348,116 @@ def main() -> int:
     except ValueError:
         check("t: malformed packet refused whole", True)
 
+    # --- pool-first (the user, Nov 30, 2026) --------------------------
+    # The Nov 30, 2026 failure, replayed against code: 11 of 39
+    # accepted targets were people already invited on earlier days,
+    # discovered only at profile time after finding stopped; the day
+    # closed 23 of 30. Code now (a) refuses book-known people at
+    # targets time, (b) holds the accepted pool as a code record,
+    # (c) demands POOL_READY (remaining x 1.5) before sending, and
+    # (d) grants EXHAUSTED only on recorded dry rounds.
+    _tmp3 = Path(tempfile.mkdtemp(prefix="inv_pool_"))
+    book3 = _tmp3 / "events.jsonl"
+    assert BASE not in book3.parents  # never a live path
+    inv.record_invites(book3, {"person": "Old Pending", "note": True,
+                               "source": "contacto",
+                               "ts": "2026-11-29T12:00:00-06:00"})
+    _excl = inv.exclude_map(book3, "2026-11-30")
+    _out3 = ot.validate_targets({"targets": [
+        _t("Old Pending", "Senior Technical Recruiter", typ="recruiter"),
+        _t("New Person", "Senior Technical Recruiter", typ="recruiter"),
+        _t("New Person", "Senior Technical Recruiter", typ="recruiter"),
+    ]}, _hc, _blocked, exclude=_excl)
+    _acc3 = {r["person"] for r in _out3["accepted"]}
+    _rej3 = {r["person"]: r["reason"] for r in _out3["rejected"]}
+    check("p: person invited on an earlier day refused at targets time",
+          _rej3.get("Old Pending") == "already_invited_recorded")
+    check("p: same person twice in one packet refused the second time",
+          _acc3 == {"New Person"}
+          and list(_rej3.values()).count("duplicate_in_same_packet") == 1,
+          f"accepted={sorted(_acc3)} rejected={_rej3}")
+
+    def _pool_rows(n, start=0):
+        return [{"person": f"Pool Person {i:02d}",
+                 "source": "contacto", "company": "Acme",
+                 "role": "Data Scientist"}
+                for i in range(start, start + n)]
+
+    _r1 = inv.record_accepted(book3, _pool_rows(20), "2026-11-30",
+                              round_no=1)
+    check("p: accepted targets recorded into the day's pool",
+          len(_r1["recorded"]) == 20)
+    _r1b = inv.record_accepted(book3, _pool_rows(20), "2026-11-30",
+                               round_no=1)
+    check("p: re-recording the same pool is idempotent",
+          len(_r1b["recorded"]) == 0 and len(_r1b["skipped"]) == 20)
+    inv.record_finding_round(book3, {"round": 1, "postings": 8,
+                                     "candidates": 26, "region": "ca"},
+                             day="2026-11-30")
+    _pool = inv.compute_pool(book3, date="2026-11-30", target=30)
+    check("p: pool of 20 vs need 45 (30 x 1.5 buffer) is POOL_SHORT",
+          _pool["verdict"] == "POOL_SHORT"
+          and _pool["pool_available"] == 20
+          and _pool["pool_needed"] == 45, f"pool={_pool}")
+    inv.record_accepted(book3, _pool_rows(25, start=20), "2026-11-30",
+                        round_no=2)
+    inv.record_finding_round(book3, {"round": 2, "postings": 9,
+                                     "candidates": 22, "region": "us"},
+                             day="2026-11-30")
+    _pool = inv.compute_pool(book3, date="2026-11-30", target=30)
+    check("p: pool of 45 covering the buffered need is POOL_READY",
+          _pool["verdict"] == "POOL_READY"
+          and _pool["pool_available"] == 45, f"pool={_pool}")
+    # Verification burns 16 (the Nov 30 fallout): pool drops below the
+    # need with quota unmet -> back to POOL_SHORT, never "exhausted".
+    _sk = inv.record_skips(book3, {"skips": [
+        {"person": f"Pool Person {i:02d}", "reason": "already_pending"}
+        for i in range(16)]}, day="2026-11-30")
+    check("p: profile-verification skips recorded against the pool",
+          len(_sk["recorded"]) == 16 and not _sk["refused"])
+    _sk2 = inv.record_skips(book3, {"skips": [
+        {"person": "Pool Person 00", "reason": "already_pending"}]},
+        day="2026-11-30")
+    check("p: a repeat skip for the same person+day is refused",
+          len(_sk2["refused"]) == 1)
+    _pool = inv.compute_pool(book3, date="2026-11-30", target=30)
+    check("p: after fallout the verdict is POOL_SHORT (keep finding)",
+          _pool["verdict"] == "POOL_SHORT"
+          and _pool["pool_available"] == 29, f"pool={_pool}")
+    try:
+        inv.record_finding_round(book3, {"round": 2, "postings": 1,
+                                         "candidates": 1, "region": "us"},
+                                 day="2026-11-30")
+        check("p: a finding round cannot be recorded twice", False)
+    except ValueError:
+        check("p: a finding round cannot be recorded twice", True)
+    # Exhaustion is a code verdict: >= 4 rounds AND the last 2 dry.
+    inv.record_finding_round(book3, {"round": 3, "postings": 6,
+                                     "candidates": 3, "region": "us"},
+                             day="2026-11-30")
+    _pool = inv.compute_pool(book3, date="2026-11-30", target=30)
+    check("p: 3 rounds with 1 dry trailing round is NOT exhausted",
+          _pool["verdict"] == "POOL_SHORT", f"pool={_pool}")
+    inv.record_finding_round(book3, {"round": 4, "postings": 6,
+                                     "candidates": 2, "region": "us"},
+                             day="2026-11-30")
+    _pool = inv.compute_pool(book3, date="2026-11-30", target=30)
+    check("p: 4 rounds with the last 2 dry is EXHAUSTED",
+          _pool["verdict"] == "EXHAUSTED"
+          and _pool["dry_trailing_rounds"] == 2, f"pool={_pool}")
+    # Quota met beats everything.
+    for i in range(30):
+        inv.record_invites(book3, {"person": f"Sent Person {i:02d}",
+                                   "note": True, "source": "contacto",
+                                   "ts": "2026-11-30T13:00:00-06:00"})
+    _pool = inv.compute_pool(book3, date="2026-11-30", target=30)
+    check("p: 30 sent is QUOTA_MET regardless of the pool",
+          _pool["verdict"] == "QUOTA_MET", f"pool={_pool}")
+    # The pool events must stay invisible to the application fold.
+    folded3 = state_mod.fold_events(events_mod.read_events(book3))
+    check("p: fold_events cannot see pool events either",
+          folded3["verified"] == set() and folded3["items"] == {})
+
     print(f"\n{'ALL PASS' if not FAILS else 'FAILURES: ' + ', '.join(FAILS)}"
           f" ({len(FAILS)} failed)")
     return 1 if FAILS else 0

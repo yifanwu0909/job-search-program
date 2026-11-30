@@ -114,12 +114,28 @@ def classify_title(title: str, allow_groups: dict) -> str | None:
     return None
 
 
-def validate_targets(packet, hiring_cfg: dict, blocked_keys) -> dict:
+def validate_targets(packet, hiring_cfg: dict, blocked_keys,
+                     exclude: dict | None = None) -> dict:
     """Validate one contacto packet. Returns accepted/rejected lists.
 
     Raises ValueError on a malformed packet (no targets list) — the
     packet is refused whole, like gate packets; nothing is decided
     from prose.
+
+    `exclude` (the user, Nov 30, 2026 — pool-first fix): a mapping of
+    normalized person name -> refusal reason, built by the caller
+    from the event book: everyone already recorded as invited on ANY
+    day (already_invited_recorded), everyone already accepted into
+    today's pool (already_accepted_today), and everyone already
+    skipped today at profile verification (already_skipped_today).
+    Until this check existed, code accepted people Wu had already
+    invited on earlier days — on Nov 30, 2026, 11 of 39 accepted
+    targets turned out to be already Pending, discovered one by one
+    at profile-check time AFTER finding had stopped, and the day
+    closed at 23 of 30. A name in `exclude` is refused here, at
+    finding time, so the run learns immediately and keeps finding.
+    A person appearing twice in the SAME packet is refused the
+    second time as duplicate_in_same_packet.
     """
     if isinstance(packet, list):
         targets = packet
@@ -131,6 +147,7 @@ def validate_targets(packet, hiring_cfg: dict, blocked_keys) -> dict:
         raise ValueError(
             "REFUSED — packet must be a JSON list or {\"targets\": [...]} "
             "of contacto people. Nothing was decided.")
+    from invitations import normalize_person as _norm_person
     cfg = hiring_cfg or {}
     # The cap lives in config: null means NO per-role cap (the user, Nov 13,
     # 2026). Code enforces whatever config says — if a numeric cap is
@@ -143,6 +160,8 @@ def validate_targets(packet, hiring_cfg: dict, blocked_keys) -> dict:
     accepted: list[dict] = []
     rejected: list[dict] = []
     per_role_counts: dict[tuple, int] = {}
+    exclude = exclude or {}
+    seen_in_packet: set[str] = set()
 
     for raw in targets:
         t = dict(raw or {})
@@ -160,6 +179,19 @@ def validate_targets(packet, hiring_cfg: dict, blocked_keys) -> dict:
 
         if not person or not title or not company:
             refuse("malformed_missing_person_title_or_company")
+            continue
+        # POOL-FIRST EXCLUSIONS (the user, Nov 30, 2026): a person the
+        # book already knows — invited on an earlier day, already in
+        # today's pool, or already skipped today — is refused NOW, at
+        # finding time, never discovered later at a profile. The same
+        # person twice in one packet is refused the second time.
+        _key = _norm_person(person)
+        if _key in seen_in_packet:
+            refuse("duplicate_in_same_packet")
+            continue
+        seen_in_packet.add(_key)
+        if _key in exclude:
+            refuse(str(exclude[_key]))
             continue
         # CONTACTO ONLY (the user, Nov 14, 2026 — "Burn this into code"): all
         # outreach people come from contacto, and the packet must SAY so.

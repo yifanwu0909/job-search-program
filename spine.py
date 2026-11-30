@@ -56,11 +56,21 @@ Usage:
       all enforced by the program, never judged in a run)
   spine.py invite status [--date YYYY-MM-DD] [--json]
   spine.py invite record packet.json
+  spine.py invite targets packet.json
+  spine.py invite pool [--date YYYY-MM-DD] [--json]
+  spine.py invite skip packet.json
+  spine.py invite round packet.json
   spine.py invite counter --phase start|end --value N [--date YYYY-MM-DD]
   spine.py invite backfill packet.json
       (connection invitations in code, the user, Nov 10, 2026 — see
       invitations.py: the program is the count of record for the
-      daily outreach run, exactly as it is for applications)
+      daily outreach run, exactly as it is for applications.
+      POOL-FIRST, the user, Nov 30, 2026: `targets` also refuses
+      people the book already knows and records the accepted into
+      the day's pool; `pool` returns the verdict the run obeys —
+      POOL_READY before any sending, EXHAUSTED as the only way a
+      run may end short; `skip` and `round` feed it the profile-
+      verification fallout and the finding-round evidence)
 
 SHADOW MODE: `status`, `next`, and `verify` are read-only against the live
 log. `record` appends to whatever --log points at — during shadow mode only
@@ -670,6 +680,7 @@ def cmd_invite_status(sp: Spine, args) -> int:
         if c["drift_from_prior_end"] is not None:
             print(f"  Drift vs prior day's end counter "
                   f"({c['prior_end']}): {c['drift_from_prior_end']:+d}")
+    _print_pool(sp, day=s["date"])
     return 0
 
 
@@ -689,12 +700,41 @@ def cmd_invite_record(sp: Spine, args) -> int:
     return 0 if not res["refused"] else 2
 
 
+def _invite_pool_cfg(sp: Spine) -> dict:
+    cfg = dict(invitations_mod.DEFAULT_POOL_CFG)
+    raw = (sp.rules.get("invitations") or {}).get("pool_first") or {}
+    for key in cfg:
+        if raw.get(key) is not None:
+            cfg[key] = raw[key]
+    return cfg
+
+
+def _print_pool(sp: Spine, day=None) -> dict:
+    pool = invitations_mod.compute_pool(
+        sp.events_path, date=day, target=_invite_target(sp),
+        pool_cfg=_invite_pool_cfg(sp))
+    print(f"Pool — {pool['date']}: verdict {pool['verdict']}; "
+          f"pool available {pool['pool_available']} of "
+          f"{pool['pool_needed']} needed (remaining quota "
+          f"{pool['remaining']} x (1 + buffer "
+          f"{pool['buffer_fraction']})); accepted today "
+          f"{pool['accepted_today']}, skipped today "
+          f"{pool['skipped_today']}, finding rounds "
+          f"{pool['finding_rounds']} (dry trailing "
+          f"{pool['dry_trailing_rounds']})")
+    return pool
+
+
 def cmd_invite_targets(sp: Spine, args) -> int:
     packet = json.loads(Path(args.packet).read_text(encoding="utf-8"))
     cfg = (sp.rules.get("invitations") or {}).get("hiring_contacts") or {}
     blocked = state_mod.LogState(sp.log_path).blocked_companies
+    from datetime import datetime as _dt
+    today = _dt.now(state_mod.CT).strftime("%Y-%m-%d")
+    exclude = invitations_mod.exclude_map(sp.events_path, today)
     try:
-        out = outreach_targets_mod.validate_targets(packet, cfg, blocked)
+        out = outreach_targets_mod.validate_targets(
+            packet, cfg, blocked, exclude=exclude)
     except ValueError as e:
         print(str(e))
         return 2
@@ -705,6 +745,57 @@ def cmd_invite_targets(sp: Spine, args) -> int:
     print(f"Targets decided by code: {len(out['accepted'])} accepted, "
           f"{len(out['rejected'])} rejected; per-role cap from config: "
           f"{out['max_per_role']} (null = no cap)")
+    # POOL-FIRST (the user, Nov 30, 2026): every accepted target is
+    # recorded into the day's pool in the event book, so the pool is
+    # a code record and `invite pool` can judge readiness/exhaustion.
+    round_no = packet.get("round") if isinstance(packet, dict) else None
+    if not isinstance(round_no, int) or isinstance(round_no, bool):
+        round_no = None
+    res = invitations_mod.record_accepted(
+        sp.events_path, out["accepted"], today, round_no=round_no)
+    print(f"Pool: {len(res['recorded'])} accepted target(s) recorded "
+          f"into today's pool, {len(res['skipped'])} already in it")
+    _print_pool(sp, day=today)
+    return 0
+
+
+def cmd_invite_pool(sp: Spine, args) -> int:
+    pool = invitations_mod.compute_pool(
+        sp.events_path, date=args.date, target=_invite_target(sp),
+        pool_cfg=_invite_pool_cfg(sp))
+    if args.json:
+        print(json.dumps(pool, indent=2, default=str))
+        return 0
+    _print_pool(sp, day=pool["date"])
+    return 0
+
+
+def cmd_invite_skip(sp: Spine, args) -> int:
+    packet = json.loads(Path(args.packet).read_text(encoding="utf-8"))
+    try:
+        res = invitations_mod.record_skips(
+            sp.events_path, packet, day=args.date)
+    except ValueError as e:
+        print(str(e))
+        return 2
+    for ev in res["recorded"]:
+        print("WROTE:", json.dumps(ev, ensure_ascii=False))
+    for ref in res["refused"]:
+        print("REFUSED:", ref["error"])
+    _print_pool(sp)
+    return 0 if not res["refused"] else 2
+
+
+def cmd_invite_round(sp: Spine, args) -> int:
+    packet = json.loads(Path(args.packet).read_text(encoding="utf-8"))
+    try:
+        ev = invitations_mod.record_finding_round(
+            sp.events_path, packet, day=args.date)
+    except ValueError as e:
+        print(str(e))
+        return 2
+    print("WROTE:", json.dumps(ev, ensure_ascii=False))
+    _print_pool(sp, day=ev["day"])
     return 0
 
 
@@ -963,10 +1054,30 @@ def main() -> int:
     p_inv_targets.add_argument(
         "packet", help="JSON packet of contacto people {\"targets\": "
                        "[{person, title, company, type, link, "
-                       "current_employee, role?}]} — code returns "
-                       "accepted/rejected per rules.yaml "
-                       "invitations.hiring_contacts; invite ONLY the "
+                       "current_employee, role?}], \"round\": N?} — "
+                       "code returns accepted/rejected per rules.yaml "
+                       "invitations.hiring_contacts (including the "
+                       "pool-first exclusions from the event book), "
+                       "records the accepted into the day's pool, and "
+                       "prints the pool verdict; invite ONLY the "
                        "accepted")
+    p_inv_pool = inv.add_parser("pool")
+    p_inv_pool.add_argument("--date", default=None)
+    p_inv_pool.add_argument("--json", action="store_true")
+    p_inv_skip = inv.add_parser("skip")
+    p_inv_skip.add_argument(
+        "packet", help="JSON packet of profile-verification skips "
+                       "{\"skips\": [{person, reason, company?}]} — "
+                       "recorded so code watches the pool shrink")
+    p_inv_skip.add_argument("--date", default=None)
+    p_inv_round = inv.add_parser("round")
+    p_inv_round.add_argument(
+        "packet", help="JSON packet for ONE contacto finding round "
+                       "{\"round\": N, \"postings\": int, "
+                       "\"candidates\": int, \"region\": "
+                       "applied|ca|us} — the evidence an exhaustion "
+                       "verdict rests on")
+    p_inv_round.add_argument("--date", default=None)
     p_inv_counter = inv.add_parser("counter")
     p_inv_counter.add_argument("--phase", choices=["start", "end"],
                                required=True)
@@ -988,6 +1099,9 @@ def main() -> int:
         return {"status": cmd_invite_status,
                 "record": cmd_invite_record,
                 "targets": cmd_invite_targets,
+                "pool": cmd_invite_pool,
+                "skip": cmd_invite_skip,
+                "round": cmd_invite_round,
                 "counter": cmd_invite_counter,
                 "backfill": cmd_invite_backfill}[args.invite_cmd](sp, args)
     return {"status": cmd_status, "next": cmd_next, "record": cmd_record,

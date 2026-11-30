@@ -47,6 +47,24 @@ from state import CT
 DEFAULT_DAILY_TARGET = 30
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
+# POOL-FIRST defaults (the user, Nov 30, 2026 — "replenish enough
+# before the sending; fix this in code"). Config lives in rules.yaml
+# invitations.pool_first; these are the fallbacks when the block is
+# absent. buffer_fraction: the pool of code-accepted, not-yet-worked
+# people must cover the remaining quota times (1 + fraction) before
+# sending may start — profile verification always burns some of the
+# pool (Nov 30, 2026: 16 of 39 accepted failed verification), so a
+# pool exactly equal to the quota cannot finish the day.
+# min_finding_rounds / dry_rounds: an exhaustion claim is a CODE
+# verdict, never run prose — it requires at least this many recorded
+# finding rounds today AND this many most-recent consecutive rounds
+# that added zero new accepted targets.
+DEFAULT_POOL_CFG = {
+    "buffer_fraction": 0.5,
+    "min_finding_rounds_before_exhaustion": 4,
+    "dry_rounds_before_exhaustion": 2,
+}
+
 
 def _valid_date(day) -> str:
     day = str(day or "")
@@ -356,4 +374,266 @@ def compute_status(events_path, date=None,
             "prior_end": prior_end,
             "drift_from_prior_end": drift,
         },
+    }
+
+
+# ------------------------------------------------------------------
+# POOL-FIRST (the user, Nov 30, 2026: "Why don't u replenish enough
+# before the sending? Fix this in code.")
+#
+# What went wrong on Nov 30, 2026: the run interleaved finding and
+# sending, code accepted 39 people, and 16 of them burned at profile
+# verification (11 already Pending from earlier days, 1 already a
+# connection, the rest mismatches / dead profiles). Finding had
+# already stopped, so the day closed at 23 of 30 with the pool
+# "exhausted" as a prose claim after just two finding rounds.
+#
+# The pool discipline now lives here, in code:
+#   * `spine.py invite targets` records every ACCEPTED target as an
+#     invite_target_accepted event — the day's pool is a code record;
+#   * validate_targets refuses anyone the book already knows (see
+#     outreach_targets.exclude_map);
+#   * profile-verification failures come back through record_skips,
+#     so code watches the pool shrink in real time;
+#   * every finding round is recorded through record_finding_round;
+#   * compute_pool returns the ONE verdict the run obeys:
+#       QUOTA_MET   — the day's target is already sent; stop.
+#       POOL_READY  — pool_available >= pool_needed; sending may
+#                     start (or continue).
+#       POOL_SHORT  — keep finding; sending may NOT start, and a run
+#                     already sending must return to finding.
+#       EXHAUSTED   — the only verdict under which a run may end
+#                     short: at least min_finding_rounds recorded
+#                     rounds today AND the most recent
+#                     dry_rounds rounds each added ZERO new accepted
+#                     targets. Anything less is POOL_SHORT.
+# ------------------------------------------------------------------
+
+
+def exclude_map(events_path, day: str) -> dict:
+    """normalized name -> refusal reason for validate_targets, built
+    from the book: everyone ever recorded invite_sent (any day) is
+    already_invited_recorded; everyone accepted into `day`'s pool is
+    already_accepted_today; everyone skipped on `day` is
+    already_skipped_today. Later (more specific) reasons win."""
+    day = _valid_date(day)
+    out: dict[str, str] = {}
+    for e in invite_events(events_path):
+        who = normalize_person(e.get("who"))
+        if not who:
+            continue
+        etype = e.get("type")
+        if etype == "invite_sent":
+            out[who] = "already_invited_recorded"
+        elif etype == "invite_target_accepted" and e.get("day") == day:
+            out[who] = "already_accepted_today"
+        elif etype == "invite_skip" and e.get("day") == day:
+            out[who] = "already_skipped_today"
+    return out
+
+
+def record_accepted(events_path, rows, day: str,
+                    round_no=None) -> dict:
+    """Record code-accepted targets into the day's pool (one
+    invite_target_accepted event per NEW name; a name already in the
+    day's pool is skipped, never double-counted). Called by
+    `spine.py invite targets` with exactly the rows code accepted."""
+    day = _valid_date(day)
+    existing = {normalize_person(e.get("who"))
+                for e in invite_events(events_path)
+                if e.get("type") == "invite_target_accepted"
+                and e.get("day") == day}
+    recorded, skipped = [], []
+    for row in rows or []:
+        who = " ".join(str(row.get("person") or "").split())
+        key = normalize_person(who)
+        if not who or key in existing:
+            skipped.append({"person": who,
+                            "reason": "already_in_pool_today"})
+            continue
+        fields: dict = {"who": who, "day": day,
+                        "source": str(row.get("source") or "contacto")}
+        for key2, src in (("company", "company"), ("role", "role")):
+            val = row.get(src)
+            if val:
+                fields[key2] = " ".join(str(val).split())[:160]
+        if row.get("replenishment") is True:
+            fields["replenishment"] = True
+        if isinstance(round_no, int) and round_no > 0:
+            fields["round"] = round_no
+        recorded.append(events_mod.append_invite_event(
+            events_path, "invite_target_accepted", fields))
+        existing.add(key)
+    return {"recorded": recorded, "skipped": skipped}
+
+
+def record_skips(events_path, packet, day: str | None = None) -> dict:
+    """Record profile-verification skips: {"skips": [{"person",
+    "reason", "company"?}, ...]} (a single object also works). One
+    invite_skip event per person per day; a repeat is refused and
+    reported, never double-written. Reasons are the run's short
+    codes (already_pending, already_connected, employer_mismatch,
+    profile_gone, left_company, ...)."""
+    if isinstance(packet, dict) and isinstance(packet.get("skips"), list):
+        rows = packet["skips"]
+    elif isinstance(packet, dict):
+        rows = [packet]
+    else:
+        raise ValueError("REFUSED — skip packet must be a JSON object "
+                         "or {\"skips\": [...]}. Nothing was written.")
+    events = invite_events(events_path)
+    done = {(normalize_person(e.get("who")), str(e.get("day")))
+            for e in events if e.get("type") == "invite_skip"}
+    recorded, refused = [], []
+    for row in rows:
+        if not isinstance(row, dict):
+            refused.append({"packet": row,
+                            "error": "REFUSED — skip row must be an object"})
+            continue
+        who = " ".join(str(row.get("person") or "").split())
+        reason = " ".join(str(row.get("reason") or "").split())
+        if not who or not reason:
+            refused.append({"packet": row, "error":
+                            "REFUSED — a skip needs 'person' and 'reason'. "
+                            "Nothing was written for this row."})
+            continue
+        sday = _valid_date(row.get("day")) if row.get("day") else \
+            _valid_date(day) if day else _ct_day(events_mod.now_iso())
+        if (normalize_person(who), sday) in done:
+            refused.append({"packet": row, "error":
+                            f"REFUSED — a skip for {who} on {sday} is "
+                            f"already recorded. Nothing was written."})
+            continue
+        fields = {"who": who, "day": sday, "reason": reason[:80]}
+        if row.get("company"):
+            fields["company"] = " ".join(
+                str(row["company"]).split())[:160]
+        recorded.append(events_mod.append_invite_event(
+            events_path, "invite_skip", fields))
+        done.add((normalize_person(who), sday))
+    return {"recorded": recorded, "refused": refused}
+
+
+def record_finding_round(events_path, packet,
+                         day: str | None = None) -> dict:
+    """Record ONE contacto finding round: {"round": int (required,
+    1-based, unique per day), "postings": int, "candidates": int,
+    "region": "applied"|"ca"|"us"}. A second record for the same
+    round number on the same day is REFUSED — rounds are evidence
+    for the exhaustion verdict and are never rewritten."""
+    if not isinstance(packet, dict):
+        raise ValueError("REFUSED — a finding-round packet must be a "
+                         "JSON object. Nothing was written.")
+    rnd = packet.get("round")
+    if isinstance(rnd, bool) or not isinstance(rnd, int) or rnd < 1:
+        raise ValueError(f"REFUSED — 'round' must be a positive "
+                         f"integer, got: {rnd!r}. Nothing was written.")
+    sday = _valid_date(packet.get("day")) if packet.get("day") else \
+        _valid_date(day) if day else _ct_day(events_mod.now_iso())
+    for e in invite_events(events_path):
+        if e.get("type") == "invite_finding_round" \
+                and e.get("day") == sday and e.get("round") == rnd:
+            raise ValueError(
+                f"REFUSED — finding round {rnd} for {sday} is already "
+                f"recorded. Nothing was written.")
+    fields: dict = {"day": sday, "round": rnd}
+    for key in ("postings", "candidates"):
+        val = packet.get(key)
+        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+            fields[key] = val
+    region = str(packet.get("region") or "").strip().lower()
+    if region in ("applied", "ca", "us"):
+        fields["region"] = region
+    return events_mod.append_invite_event(
+        events_path, "invite_finding_round", fields)
+
+
+def compute_pool(events_path, date=None, target: int = DEFAULT_DAILY_TARGET,
+                 pool_cfg: dict | None = None) -> dict:
+    """Fold the day's pool events into the verdict the run obeys.
+
+    pool_available = people accepted today who have neither been
+    sent nor skipped today. pool_needed = ceil(remaining *
+    (1 + buffer_fraction)) — the buffer exists because profile
+    verification always burns part of the pool. Verdicts:
+    QUOTA_MET / POOL_READY / POOL_SHORT / EXHAUSTED (see the
+    pool-first block comment above for the exact rules)."""
+    import math
+    cfg = dict(DEFAULT_POOL_CFG)
+    for key, val in (pool_cfg or {}).items():
+        if key in cfg and val is not None:
+            cfg[key] = val
+    buffer_fraction = float(cfg["buffer_fraction"])
+    min_rounds = int(cfg["min_finding_rounds_before_exhaustion"])
+    dry_needed = int(cfg["dry_rounds_before_exhaustion"])
+
+    status = compute_status(events_path, date=date, target=target)
+    day = status["date"]
+    sent = status["sent_on_date"]
+    remaining = status["remaining_today"]
+
+    accepted: dict[str, dict] = {}
+    accepted_by_round: dict[int, int] = {}
+    skipped_names: set[str] = set()
+    rounds: dict[int, dict] = {}
+    for e in invite_events(events_path):
+        if e.get("day") != day:
+            continue
+        etype = e.get("type")
+        if etype == "invite_target_accepted":
+            key = normalize_person(e.get("who"))
+            if key and key not in accepted:
+                accepted[key] = e
+                rnd = e.get("round")
+                if isinstance(rnd, int):
+                    accepted_by_round[rnd] = \
+                        accepted_by_round.get(rnd, 0) + 1
+        elif etype == "invite_skip":
+            key = normalize_person(e.get("who"))
+            if key:
+                skipped_names.add(key)
+        elif etype == "invite_finding_round":
+            rnd = e.get("round")
+            if isinstance(rnd, int):
+                rounds[rnd] = e
+    sent_names = {normalize_person(e.get("who"))
+                  for e in invite_events(events_path)
+                  if e.get("type") == "invite_sent" and e.get("day") == day}
+    pool_available = sum(
+        1 for key in accepted
+        if key not in sent_names and key not in skipped_names)
+    pool_needed = int(math.ceil(remaining * (1.0 + buffer_fraction))) \
+        if remaining > 0 else 0
+
+    round_numbers = sorted(rounds)
+    dry_trailing = 0
+    for rnd in reversed(round_numbers):
+        if accepted_by_round.get(rnd, 0) == 0:
+            dry_trailing += 1
+        else:
+            break
+
+    if remaining == 0:
+        verdict = "QUOTA_MET"
+    elif pool_available >= pool_needed:
+        verdict = "POOL_READY"
+    elif len(round_numbers) >= min_rounds and dry_trailing >= dry_needed:
+        verdict = "EXHAUSTED"
+    else:
+        verdict = "POOL_SHORT"
+    return {
+        "date": day, "target": int(target), "sent": sent,
+        "remaining": remaining,
+        "accepted_today": len(accepted),
+        "skipped_today": len([k for k in skipped_names if k in accepted]),
+        "pool_available": pool_available,
+        "pool_needed": pool_needed,
+        "buffer_fraction": buffer_fraction,
+        "finding_rounds": len(round_numbers),
+        "accepted_by_round": {str(k): v for k, v
+                              in sorted(accepted_by_round.items())},
+        "dry_trailing_rounds": dry_trailing,
+        "min_finding_rounds_before_exhaustion": min_rounds,
+        "dry_rounds_before_exhaustion": dry_needed,
+        "verdict": verdict,
     }
