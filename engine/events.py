@@ -68,8 +68,15 @@ INVITE_EVENT_KEYS = {
     # note (was a note attached); company / role when known; source —
     # required since Nov 14, 2026 (the user: ALL outreach comes from
     # contacto, burned into code; invitations._validate_send refuses
-    # any send whose source is missing or not contacto).
-    "invite_sent": {"who", "day", "note", "company", "role", "source"},
+    # any send whose source is missing or not contacto). profile_url
+    # and sent_to are the SEND-IDENTITY GUARD evidence (Dec 3, 2026 —
+    # the Nov 21, 2026 Rick Shukis mistake): the URL of the profile
+    # page the send started from and the recipient name exactly as
+    # verified in the Sent view; invitations.record_invites requires
+    # and checks them whenever the guard is enforced (spine.py passes
+    # it from rules.yaml invitations.send_identity_guard).
+    "invite_sent": {"who", "day", "note", "company", "role", "source",
+                    "profile_url", "sent_to"},
     # one aggregate day seeded by the backfill path: n sends on day,
     # marked as backfilled history (no person names exist for these).
     "invite_backfill": {"day", "n", "mark"},
@@ -82,8 +89,13 @@ INVITE_EVENT_KEYS = {
     # targets` for the rows it accepts, so the pool is a code record,
     # not run prose. `round` is the finding round that produced the
     # person (packet-level), feeding the exhaustion arithmetic.
+    # `link` is the contacto-returned profile link (Dec 3, 2026): the
+    # send-identity guard compares the slug of the page a send starts
+    # from against this link's slug, so a send can only ever start on
+    # the target's OWN profile page.
     "invite_target_accepted": {"who", "day", "company", "role",
-                               "source", "replenishment", "round"},
+                               "source", "replenishment", "round",
+                               "link"},
     # one pool member removed WITHOUT a send, at profile verification
     # (already pending beyond the book's knowledge, already a
     # connection, employer mismatch, dead profile, left the company).

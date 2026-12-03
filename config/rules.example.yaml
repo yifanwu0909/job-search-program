@@ -579,6 +579,35 @@ invitations:
     buffer_fraction: 0.5
     min_finding_rounds_before_exhaustion: 4
     dry_rounds_before_exhaustion: 2
+  send_identity_guard:           # SEND-IDENTITY GUARD (design note — the Nov 21, 2026
+                                 # sidebar-send mistake): an automated name search once
+                                 # matched a Connect button in a profile sidebar and a
+                                 # bare invitation went to a man who was not the
+                                 # contacto target — never code-accepted, never
+                                 # recorded; only the Sent-People counter
+                                 # reconciliation exposed it. The prose fix ("only use
+                                 # each profile's own primary Connect control") is
+                                 # superseded by code (program/invitations.py):
+                                 # (1) BEFORE the click, the run asks `spine.py invite
+                                 # clearance` with the target, the open page's
+                                 # displayed name, its URL, and the surface — CLEARED
+                                 # only when the person is in the day's code-accepted
+                                 # pool, the surface is the target's own profile page,
+                                 # the displayed name matches the target exactly, and
+                                 # the page URL's /in/<slug> equals the slug of the
+                                 # contacto link code accepted; (2) `spine.py invite
+                                 # record` re-checks the same fields and additionally
+                                 # requires "sent_to" — the recipient as verified in
+                                 # the Sent view — to equal the target, plus a note
+                                 # attached: a send to anyone code did not accept,
+                                 # started anywhere but the target's own profile page,
+                                 # or verified to a different recipient can NEVER be
+                                 # recorded as a verified send.
+    enabled: true                # an absent block or absent key ALSO means enforced
+                                 # (spine.py fails closed); false is the only way off.
+    surface: "profile_page"      # the ONLY surface a send may start from.
+    require_note: true           # a bare (note-less) send can never be recorded.
+    enforced_by: "program/invitations.py (check_send_clearance + record_invites send_identity_guard) via `spine.py invite clearance` and `spine.py invite record`"
   hiring_contacts:               # HIRING-CONTACT TARGETING (design note): the people for each applied
                                  # role are found with the career-ops skill's CONTACTO mode
                                  # (steps 0–3 only; people + LinkedIn profile link; its message

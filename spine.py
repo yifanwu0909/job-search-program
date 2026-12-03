@@ -56,6 +56,7 @@ Usage:
       all enforced by the program, never judged in a run)
   spine.py invite status [--date YYYY-MM-DD] [--json]
   spine.py invite record packet.json
+  spine.py invite clearance packet.json [--date YYYY-MM-DD]
   spine.py invite targets packet.json
   spine.py invite pool [--date YYYY-MM-DD] [--json]
   spine.py invite skip packet.json
@@ -684,9 +685,26 @@ def cmd_invite_status(sp: Spine, args) -> int:
     return 0
 
 
+def _send_identity_enforced(sp: Spine) -> bool:
+    """The send-identity guard switch (the user, Dec 3, 2026):
+    rules.yaml invitations.send_identity_guard.enabled. Absent block
+    or absent key means ENFORCED — the guard fails closed, because
+    the Nov 21, 2026 mistake it prevents was a send code never
+    accepted slipping past every prose rule."""
+    block = (sp.rules.get("invitations") or {}).get(
+        "send_identity_guard")
+    if isinstance(block, dict):
+        return block.get("enabled") is not False
+    if isinstance(block, bool):
+        return block
+    return True
+
+
 def cmd_invite_record(sp: Spine, args) -> int:
     packet = json.loads(Path(args.packet).read_text(encoding="utf-8"))
-    res = invitations_mod.record_invites(sp.events_path, packet)
+    res = invitations_mod.record_invites(
+        sp.events_path, packet,
+        send_identity_guard=_send_identity_enforced(sp))
     for ev in res["recorded"]:
         print("WROTE:", json.dumps(ev, ensure_ascii=False))
     for ref in res["refused"]:
@@ -698,6 +716,30 @@ def cmd_invite_record(sp: Spine, args) -> int:
           f"{s['target']}; remaining {s['remaining_today']}; all-time "
           f"{s['all_time']}")
     return 0 if not res["refused"] else 2
+
+
+def cmd_invite_clearance(sp: Spine, args) -> int:
+    """The pre-click gate (the user, Dec 3, 2026): the run asks code
+    BEFORE clicking Connect whether this send may start on this
+    page. CLEARED prints and exits 0; REFUSED prints every reason
+    and exits 2 — the run must not click, and records a skip or
+    moves on instead."""
+    packet = json.loads(Path(args.packet).read_text(encoding="utf-8"))
+    try:
+        out = invitations_mod.check_send_clearance(
+            sp.events_path, packet, day=args.date)
+    except ValueError as e:
+        print(str(e))
+        return 2
+    print(json.dumps(out, ensure_ascii=False))
+    if out["verdict"] == "CLEARED":
+        print(f"CLEARED — send to {out['person']} may start from "
+              f"their own profile page ({out['day']})")
+        return 0
+    print(f"REFUSED — do NOT send to {out['person']} from this page:")
+    for reason in out["reasons"]:
+        print("  -", reason)
+    return 2
 
 
 def _invite_pool_cfg(sp: Spine) -> dict:
@@ -1034,7 +1076,24 @@ def main() -> int:
     p_inv_record = inv.add_parser("record")
     p_inv_record.add_argument(
         "packet", help="JSON packet: one send {person, note, "
-                       "company?, role?, ts?} or {\"invites\": [...]}")
+                       "company?, role?, ts?} or {\"invites\": [...]} "
+                       "— under the send-identity guard (rules.yaml "
+                       "invitations.send_identity_guard, enforced by "
+                       "default) each send must also carry "
+                       "{profile_name, profile_url, surface, sent_to} "
+                       "and match the day's code-accepted pool")
+    p_inv_clearance = inv.add_parser("clearance")
+    p_inv_clearance.add_argument(
+        "packet", help="JSON packet for the PRE-CLICK send gate "
+                       "{person, profile_name, profile_url, surface} "
+                       "— code answers CLEARED only when the person "
+                       "is in the day's code-accepted pool, the "
+                       "surface is the target's own profile page, "
+                       "the displayed name matches the target "
+                       "exactly, and the page URL slug matches the "
+                       "contacto link code accepted (the Nov 21, "
+                       "2026 sidebar-send mistake, Dec 3, 2026)")
+    p_inv_clearance.add_argument("--date", default=None)
     p_disc = sub.add_parser("discovery", parents=[common])
     disc = p_disc.add_subparsers(dest="discovery_cmd", required=True)
     p_disc_plan = disc.add_parser("plan")
@@ -1098,6 +1157,7 @@ def main() -> int:
     if args.cmd == "invite":
         return {"status": cmd_invite_status,
                 "record": cmd_invite_record,
+                "clearance": cmd_invite_clearance,
                 "targets": cmd_invite_targets,
                 "pool": cmd_invite_pool,
                 "skip": cmd_invite_skip,

@@ -30,6 +30,46 @@ snapshot for the same day+phase and a second backfill for a date that
 already has one. A replayed record call therefore cannot inflate the
 count of record.
 
+SEND-IDENTITY GUARD (the user, Dec 3, 2026 — the Nov 21, 2026 Rick
+Shukis mistake, fixed in code): on Nov 21, 2026 the run meant to
+invite the contacto target Rick Russell, but an automated "Invite
+Rick" action matched the Connect button in a profile SIDEBAR for a
+different man, Rick Shukis, and a bare invitation went to him. He was
+not a contacto target, was never code-accepted, and the send was
+never recorded — only the Sent-People counter reconciliation (delta
+31 vs 30 recorded) exposed it. The prose fix ("use only each
+profile's own More menu / primary Connect control") is now code:
+
+  * BEFORE the click — `spine.py invite clearance` runs
+    check_send_clearance: code returns CLEARED only when the packet's
+    person is in the day's code-accepted pool, the send surface is
+    the target's own profile page ("profile_page" — a search result,
+    a sidebar, "people also viewed", My Network, or anything else is
+    REFUSED), the name displayed on that page matches the target's
+    name exactly (normalize_person equality), and the page URL's
+    /in/<slug> is the SAME slug as the contacto link code accepted
+    into the pool. A sidebar Connect for another person can never
+    clear: the page it sits on is not that person's profile.
+  * AFTER the send — record_invites, when the guard is enforced
+    (spine.py passes it from rules.yaml
+    invitations.send_identity_guard; the outreach run always runs
+    enforced), re-checks the same identity fields on the record
+    packet AND requires "sent_to" — the recipient name as verified in
+    the Sent view — to equal the target. A recipient who is not the
+    code-accepted target can therefore never be recorded as a
+    verified send: the record is REFUSED and reported back in the
+    result's refused list, and the send stays visible exactly the way
+    the Shukis send was — as a counter discrepancy, never as a count.
+  * A bare invitation (note false) is refused under the guard too:
+    every outreach send carries its personalized note, and a
+    one-click sidebar connect — the exact shape of the Nov 21 error —
+    cannot attach one.
+
+Name equality is normalize_person equality (casefolded, whitespace
+collapsed) — the same identity the duplicate guard uses; a profile
+displaying anything beyond the target's name does not clear, and the
+run records a skip instead (fail closed, like every other guard).
+
 Dates are America/Chicago dates (the `day` key on every event); a
 send's day comes from its own timestamp, never from the reader's
 clock, so a backfill and a live run can never disagree about which
@@ -173,13 +213,178 @@ def _validate_send(packet) -> dict:
     return fields
 
 
-def record_invites(events_path, packet) -> dict:
+# ------------------------------------------------------------------
+# SEND-IDENTITY GUARD (the user, Dec 3, 2026 — see the module
+# docstring for the Nov 21, 2026 Rick Shukis mistake this makes
+# impossible). Two code gates share _identity_errors:
+#   * check_send_clearance — BEFORE the Connect click: may this send
+#     start, on this page, for this target?
+#   * record_invites with send_identity_guard=True — AFTER the send:
+#     may this send enter the count of record?
+# ------------------------------------------------------------------
+
+# The ONLY surface a send may start from: the target's own profile
+# page. Every other value — "search_results", "sidebar",
+# "people_also_viewed", "my_network", a missing surface — is refused.
+SEND_SURFACE_PROFILE_PAGE = "profile_page"
+
+_PROFILE_URL_RE = re.compile(r"linkedin\.com/in/([^/?#\s]+)",
+                             re.IGNORECASE)
+
+
+def profile_slug(url) -> str | None:
+    """The /in/<slug> of a LinkedIn profile URL, casefolded and
+    URL-decoded; None when the URL is not a profile URL at all (a
+    search-results URL, a company page, a feed URL). Slugs are the
+    identity the guard compares: two different people never share
+    one, and the same person's slug is the same on the contacto link
+    and on their profile page."""
+    import urllib.parse
+    m = _PROFILE_URL_RE.search(str(url or ""))
+    if not m:
+        return None
+    slug = urllib.parse.unquote(m.group(1)).strip().casefold()
+    return slug or None
+
+
+def _pool_index(events: list[dict]) -> dict:
+    """day -> {normalized name: invite_target_accepted row} — the
+    code-accepted pool, read from the book. The FIRST row for a name
+    wins (record_accepted never double-writes a name into a day)."""
+    out: dict[str, dict[str, dict]] = {}
+    for e in events:
+        if e.get("type") != "invite_target_accepted":
+            continue
+        key = normalize_person(e.get("who"))
+        if key:
+            out.setdefault(str(e.get("day") or ""), {}) \
+               .setdefault(key, e)
+    return out
+
+
+def _identity_errors(packet: dict, person: str, pool_row,
+                     *, for_record: bool) -> list[str]:
+    """Every send-identity violation on one packet, as refusal
+    strings (empty list = the identity checks pass). `person` is the
+    code-accepted target the send claims to be for; `pool_row` is
+    that target's invite_target_accepted row for the send's day, or
+    None when code never accepted them. for_record adds the
+    post-send checks (the Sent-view recipient and the note) that a
+    pre-click clearance cannot know yet."""
+    errs: list[str] = []
+    if pool_row is None:
+        errs.append(
+            f"target_not_code_accepted: {person!r} is not in the "
+            f"day's code-accepted pool — a send to anyone code did "
+            f"not accept is not a verified send")
+    surface = " ".join(str(packet.get("surface") or "").split()).lower()
+    if surface != SEND_SURFACE_PROFILE_PAGE:
+        errs.append(
+            f"send_surface_not_profile_page: surface is "
+            f"{surface or '(missing)'!r}; a send may only start from "
+            f"the target's own profile page ('profile_page') — never "
+            f"a search result, a sidebar, 'people also viewed', or "
+            f"My Network")
+    profile_name = " ".join(str(packet.get("profile_name") or "").split())
+    if not profile_name:
+        errs.append(
+            "profile_name_missing: the packet must name the person "
+            "exactly as displayed on the profile page the send "
+            "started from")
+    elif normalize_person(profile_name) != normalize_person(person):
+        errs.append(
+            f"profile_name_mismatch: the profile page displays "
+            f"{profile_name!r} but the code-accepted target is "
+            f"{person!r} — abort this send; the Connect control in "
+            f"front of you is not this target's")
+    profile_url = " ".join(str(packet.get("profile_url") or "").split())
+    slug = profile_slug(profile_url)
+    if not profile_url:
+        errs.append(
+            "profile_url_missing: the packet must carry the URL of "
+            "the profile page the send started from")
+    elif slug is None:
+        errs.append(
+            f"profile_url_not_a_profile_page: {profile_url!r} is "
+            f"not a linkedin.com/in/ profile URL — the send did not "
+            f"start on a profile page")
+    elif pool_row is not None:
+        want = profile_slug(pool_row.get("link"))
+        if want is not None and slug != want:
+            errs.append(
+                f"profile_url_not_target_profile: the send started "
+                f"on /in/{slug} but the contacto link code accepted "
+                f"for {person!r} is /in/{want} — the page in front "
+                f"of you is not the target's own profile")
+    if for_record:
+        sent_to = " ".join(str(packet.get("sent_to") or "").split())
+        if not sent_to:
+            errs.append(
+                "sent_to_missing: the record must name the recipient "
+                "exactly as verified in the Sent view")
+        elif normalize_person(sent_to) != normalize_person(person):
+            errs.append(
+                f"recipient_mismatch: the Sent view shows the "
+                f"invitation went to {sent_to!r}, not the "
+                f"code-accepted target {person!r} — this is a "
+                f"discrepancy to surface, never a verified send")
+        if packet.get("note") is not True:
+            errs.append(
+                "bare_invitation_no_note: every outreach send "
+                "carries its personalized note; a note-less send "
+                "cannot be recorded (a one-click sidebar connect "
+                "attaches no note)")
+    return errs
+
+
+def check_send_clearance(events_path, packet, day=None) -> dict:
+    """The PRE-CLICK gate (the user, Dec 3, 2026): may the run start
+    a send to this target from the page in front of it? Packet
+    (data only): {"person": the code-accepted target, "profile_name":
+    the name displayed on the open page, "profile_url": the open
+    page's URL, "surface": "profile_page"}. Returns {"verdict":
+    "CLEARED" | "REFUSED", "person", "day", "reasons": [...]}. Pure
+    read — a clearance writes nothing; the record step re-checks
+    everything, so a run that skips clearance still cannot get a
+    wrong send counted."""
+    if not isinstance(packet, dict):
+        raise ValueError("REFUSED — a clearance packet must be a "
+                         "JSON object. Nothing was written.")
+    person = " ".join(str(packet.get("person") or "").split())
+    if not person:
+        raise ValueError("REFUSED — a clearance packet must name "
+                         "the target (packet key 'person'). Nothing "
+                         "was written.")
+    if day:
+        day = _valid_date(day)
+    elif packet.get("day"):
+        day = _valid_date(packet.get("day"))
+    else:
+        day = _ct_day(events_mod.now_iso())
+    pool = _pool_index(invite_events(events_path))
+    row = pool.get(day, {}).get(normalize_person(person))
+    errs = _identity_errors(packet, person, row, for_record=False)
+    return {"verdict": "REFUSED" if errs else "CLEARED",
+            "person": person, "day": day, "reasons": errs}
+
+
+def record_invites(events_path, packet, send_identity_guard=False) -> dict:
     """Record one send (a single packet) or several ({"invites":
     [packet, ...]}) — the outreach run calls this after each batch of
     verified sends. Each send is validated and duplicate-checked
     BEFORE its line is written; a refused send writes nothing and is
     reported back in the result, never raised over the sends that
-    landed. A wholly malformed packet raises (nothing written)."""
+    landed. A wholly malformed packet raises (nothing written).
+
+    send_identity_guard (the user, Dec 3, 2026): when True — spine.py
+    passes it from rules.yaml invitations.send_identity_guard, and
+    the outreach run always runs enforced — each packet must ALSO
+    carry the send-identity fields {"profile_name", "profile_url",
+    "surface", "sent_to"} and pass _identity_errors against the
+    day's code-accepted pool; a failing send is refused like any
+    other and the verified identity evidence (profile_url, sent_to)
+    is stored on the event. Direct engine callers (tests, one-off
+    tools) keep the pre-guard behaviour by default."""
     if isinstance(packet, dict) and isinstance(packet.get("invites"), list):
         packets = packet["invites"]
     elif isinstance(packet, dict):
@@ -189,6 +394,7 @@ def record_invites(events_path, packet) -> dict:
                          "or {\"invites\": [...]}. Nothing was written.")
     events = invite_events(events_path)
     seen = _sent_index(events)
+    pool = _pool_index(events) if send_identity_guard else {}
     recorded, refused = [], []
     for pkt in packets:
         try:
@@ -196,6 +402,22 @@ def record_invites(events_path, packet) -> dict:
         except ValueError as exc:
             refused.append({"packet": pkt, "error": str(exc)})
             continue
+        if send_identity_guard:
+            row = pool.get(fields["day"], {}).get(
+                normalize_person(fields["who"]))
+            errs = _identity_errors(pkt, fields["who"], row,
+                                    for_record=True)
+            if errs:
+                refused.append({
+                    "packet": pkt,
+                    "error": "REFUSED — SEND-IDENTITY GUARD: "
+                             + "; ".join(errs)
+                             + ". Nothing was written for this send."})
+                continue
+            fields["profile_url"] = " ".join(
+                str(pkt.get("profile_url") or "").split())[:300]
+            fields["sent_to"] = " ".join(
+                str(pkt.get("sent_to") or "").split())[:160]
         key = (normalize_person(fields["who"]), fields["day"])
         if key in seen:
             refused.append({
@@ -457,6 +679,14 @@ def record_accepted(events_path, rows, day: str,
             val = row.get(src)
             if val:
                 fields[key2] = " ".join(str(val).split())[:160]
+        # The contacto profile link rides into the pool (Dec 3, 2026):
+        # the send-identity guard compares the slug of the page a
+        # send starts from against this link's slug. Older pool rows
+        # carry no link; the guard then falls back to the profile-URL
+        # form check only (see _identity_errors).
+        link = " ".join(str(row.get("link") or "").split())
+        if link:
+            fields["link"] = link[:300]
         if row.get("replenishment") is True:
             fields["replenishment"] = True
         if isinstance(round_no, int) and round_no > 0:

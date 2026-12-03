@@ -458,6 +458,144 @@ def main() -> int:
     check("p: fold_events cannot see pool events either",
           folded3["verified"] == set() and folded3["items"] == {})
 
+    # --- send-identity guard (the user, Dec 3, 2026) ------------------
+    # The Nov 21, 2026 mistake, replayed against code with synthetic
+    # names: the run meant to invite the code-accepted target "Rick
+    # Intended", but a Connect control in a profile sidebar belonged
+    # to "Rick Sidebar" and a bare invitation went to him — not a
+    # contacto target, never code-accepted, never recorded; only the
+    # counter reconciliation exposed it. Code now gates the click
+    # (check_send_clearance) and the record (record_invites with
+    # send_identity_guard=True): a send may only start on the
+    # target's own profile page, the displayed name must match the
+    # target exactly, the page slug must match the contacto link code
+    # accepted, the Sent-view recipient must be the target, and a
+    # note must be attached — anything else is refused, never counted.
+    _tmp4 = Path(tempfile.mkdtemp(prefix="inv_guard_"))
+    book4 = _tmp4 / "events.jsonl"
+    assert BASE not in book4.parents  # never a live path
+    GTS = "2026-12-03T11:00:00-06:00"
+    GDAY = "2026-12-03"
+    inv.record_accepted(book4, [
+        {"person": "Rick Intended", "source": "contacto",
+         "company": "Acme", "role": "Data Scientist",
+         "link": "https://www.linkedin.com/in/rick-intended"}],
+        GDAY, round_no=1)
+    _pool_rows = [e for e in inv.invite_events(book4)
+                  if e.get("type") == "invite_target_accepted"]
+    check("g: accepted pool row stores the contacto link",
+          len(_pool_rows) == 1
+          and _pool_rows[0].get("link")
+          == "https://www.linkedin.com/in/rick-intended")
+
+    def _clear(person="Rick Intended", name="Rick Intended",
+               url="https://www.linkedin.com/in/rick-intended",
+               surface="profile_page"):
+        return inv.check_send_clearance(book4, {
+            "person": person, "profile_name": name,
+            "profile_url": url, "surface": surface}, day=GDAY)
+
+    _c = _clear()
+    check("g: clearance CLEARED on the target's own profile page",
+          _c["verdict"] == "CLEARED" and _c["reasons"] == [],
+          f"clearance={_c}")
+    _c = _clear(surface="sidebar")
+    check("g: clearance REFUSED from a sidebar surface",
+          _c["verdict"] == "REFUSED"
+          and any("send_surface_not_profile_page" in r
+                  for r in _c["reasons"]), f"clearance={_c}")
+    _c = _clear(surface="search_results",
+                url="https://www.linkedin.com/search/results/people/"
+                    "?keywords=Rick")
+    check("g: clearance REFUSED from a search-results surface",
+          _c["verdict"] == "REFUSED"
+          and any("send_surface_not_profile_page" in r
+                  for r in _c["reasons"]), f"clearance={_c}")
+    _c = _clear(name="Rick Sidebar",
+                url="https://www.linkedin.com/in/rick-sidebar")
+    check("g: clearance REFUSED when the page is a different person "
+          "(the Nov 21 sidebar man)",
+          _c["verdict"] == "REFUSED"
+          and any("profile_name_mismatch" in r for r in _c["reasons"])
+          and any("profile_url_not_target_profile" in r
+                  for r in _c["reasons"]), f"clearance={_c}")
+    _c = _clear(url="https://www.linkedin.com/in/rick-sidebar")
+    check("g: clearance REFUSED on URL slug alone (name right, "
+          "page wrong)",
+          _c["verdict"] == "REFUSED"
+          and any("profile_url_not_target_profile" in r
+                  for r in _c["reasons"]), f"clearance={_c}")
+    _c = _clear(person="Never Accepted", name="Never Accepted",
+                url="https://www.linkedin.com/in/never-accepted")
+    check("g: clearance REFUSED for a person code never accepted",
+          _c["verdict"] == "REFUSED"
+          and any("target_not_code_accepted" in r
+                  for r in _c["reasons"]), f"clearance={_c}")
+
+    def _send(**kw):
+        pkt = {"person": "Rick Intended", "note": True,
+               "source": "contacto", "ts": GTS,
+               "profile_name": "Rick Intended",
+               "profile_url":
+                   "https://www.linkedin.com/in/rick-intended/",
+               "surface": "profile_page", "sent_to": "Rick Intended"}
+        pkt.update(kw)
+        return inv.record_invites(book4, pkt, send_identity_guard=True)
+
+    _r = _send()
+    check("g: guarded record accepts a fully matching send",
+          len(_r["recorded"]) == 1 and _r["refused"] == [])
+    check("g: the recorded event carries the identity evidence",
+          _r["recorded"][0].get("sent_to") == "Rick Intended"
+          and "rick-intended" in (_r["recorded"][0]
+                                  .get("profile_url") or ""))
+    check("g: guarded daily count is 1",
+          inv.compute_status(book4, date=GDAY)["sent_on_date"] == 1)
+    # The Nov 21 replay: the send is claimed for the target but the
+    # Sent view shows it actually went to the sidebar man.
+    _r = _send(sent_to="Rick Sidebar", ts="2026-12-03T11:05:00-06:00")
+    check("g: record REFUSED when the Sent view names a different "
+          "recipient (the sidebar-send replay)",
+          _r["recorded"] == [] and len(_r["refused"]) == 1
+          and "recipient_mismatch" in _r["refused"][0]["error"],
+          f"refused={_r['refused']}")
+    # A send recorded FOR the sidebar man himself: never accepted.
+    _r = inv.record_invites(book4, {
+        "person": "Rick Sidebar", "note": True, "source": "contacto",
+        "ts": "2026-12-03T11:06:00-06:00",
+        "profile_name": "Rick Sidebar",
+        "profile_url": "https://www.linkedin.com/in/rick-sidebar",
+        "surface": "profile_page", "sent_to": "Rick Sidebar"},
+        send_identity_guard=True)
+    check("g: record REFUSED for a recipient code never accepted",
+          _r["recorded"] == [] and len(_r["refused"]) == 1
+          and "target_not_code_accepted" in _r["refused"][0]["error"])
+    _r = _send(surface="sidebar", ts="2026-12-03T11:07:00-06:00")
+    check("g: record REFUSED for a sidebar-surface send",
+          _r["recorded"] == []
+          and "send_surface_not_profile_page"
+          in _r["refused"][0]["error"])
+    _r = _send(note=False, ts="2026-12-03T11:08:00-06:00")
+    check("g: record REFUSED for a bare (note-less) send",
+          _r["recorded"] == []
+          and "bare_invitation_no_note" in _r["refused"][0]["error"])
+    _r = _send(profile_name="Rick Sidebar",
+               ts="2026-12-03T11:09:00-06:00")
+    check("g: record REFUSED when the profile name mismatches",
+          _r["recorded"] == []
+          and "profile_name_mismatch" in _r["refused"][0]["error"])
+    check("g: refused sends never moved the count (still 1)",
+          inv.compute_status(book4, date=GDAY)["sent_on_date"] == 1)
+    # Back-compat: without the guard flag the legacy packet shape
+    # still records (direct engine callers / one-off tools); spine.py
+    # is what enforces the guard for the outreach run.
+    _r = inv.record_invites(book4, {"person": "Legacy Person",
+                                    "note": True, "source": "contacto",
+                                    "ts": "2026-12-03T12:00:00-06:00"})
+    check("g: unguarded legacy record still works (guard enforced "
+          "by spine.py, opt-in at the engine)",
+          len(_r["recorded"]) == 1)
+
     print(f"\n{'ALL PASS' if not FAILS else 'FAILURES: ' + ', '.join(FAILS)}"
           f" ({len(FAILS)} failed)")
     return 1 if FAILS else 0
