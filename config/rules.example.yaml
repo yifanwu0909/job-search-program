@@ -577,8 +577,37 @@ invitations:
                                  # new accepted targets. \"Pool exhausted\" as run prose
                                  # is no longer a stopping reason.
     buffer_fraction: 0.5
-    min_finding_rounds_before_exhaustion: 4
+    min_finding_rounds_before_exhaustion: 8
+                                 # RAISED 4 -> 8 (Dec 3, 2026 — see
+                                 # min_us_rounds_before_exhaustion below).
     dry_rounds_before_exhaustion: 2
+    min_us_rounds_before_exhaustion: 3
+                                 # US REPLENISHMENT FLOOR + FAILED ROUNDS
+                                 # (design note — the standing instruction is
+                                 # that contacto can never be run out: when
+                                 # hiring contacts are exhausted, replenishment
+                                 # searches contacto for general AI technical
+                                 # recruiters, California first, then the whole
+                                 # US): a day once closed EXHAUSTED at 0 sends
+                                 # after 4 rounds (1 applied + 2 CA + only 1
+                                 # US-wide) in which contacto NAMED people but
+                                 # returned NO exact LinkedIn profile URL for
+                                 # anyone, so the never-guess rule meant nobody
+                                 # could be code-accepted and the data failures
+                                 # burned the rounds. Now in code
+                                 # (program/invitations.py compute_pool): a
+                                 # round with candidates > 0 and with_urls == 0
+                                 # is a FAILED round — excluded from the
+                                 # exhaustion arithmetic entirely, retried
+                                 # against FRESH postings — and EXHAUSTED
+                                 # requires at least 8 HEALTHY rounds, the last
+                                 # 2 healthy rounds dry, AND at least 3 healthy
+                                 # US-region rounds, so the US-wide supply is
+                                 # genuinely worked before a day may close
+                                 # short. Round packets therefore carry
+                                 # "candidates" (every person contacto named)
+                                 # and "with_urls" (how many carried an exact
+                                 # usable profile URL).
   send_identity_guard:           # SEND-IDENTITY GUARD (design note — the Nov 21, 2026
                                  # sidebar-send mistake): an automated name search once
                                  # matched a Connect button in a profile sidebar and a

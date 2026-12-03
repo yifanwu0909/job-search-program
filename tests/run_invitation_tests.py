@@ -596,6 +596,76 @@ def main() -> int:
           "by spine.py, opt-in at the engine)",
           len(_r["recorded"]) == 1)
 
+    # --- failed rounds + the US replenishment floor (Dec 3, 2026) -----
+    # The Dec 3, 2026 close, replayed: 4 rounds (1 applied + 2 CA +
+    # only 1 US-wide) in which contacto NAMED people but returned no
+    # usable profile URL for anyone burned the day to EXHAUSTED at
+    # 0 of 30. Now: (a) a no-URL round is FAILED — excluded from the
+    # exhaustion arithmetic entirely, retried against fresh
+    # postings; (b) EXHAUSTED also requires the healthy-round floor
+    # AND at least min_us_rounds_before_exhaustion healthy US
+    # rounds, so the US-wide supply (Wu, Nov 24, 2026: contacto can
+    # never be run out — CA first, then the whole US) is genuinely
+    # worked before a day may close short.
+    _tmp5 = Path(tempfile.mkdtemp(prefix="inv_exhaust_"))
+    book5 = _tmp5 / "events.jsonl"
+    assert BASE not in book5.parents  # never a live path
+    XDAY = "2026-12-03"
+    _ev = None
+    for _n, _region in ((1, "applied"), (2, "ca"), (3, "ca"),
+                        (4, "us")):
+        _ev = inv.record_finding_round(book5, {
+            "round": _n, "postings": 4, "candidates": 6,
+            "with_urls": 0, "region": _region}, day=XDAY)
+    check("x: round record stores with_urls", _ev.get("with_urls") == 0)
+    _pool = inv.compute_pool(book5, date=XDAY, target=30)
+    check("x: 4 no-URL rounds are FAILED, not dry — no EXHAUSTED",
+          _pool["verdict"] == "POOL_SHORT"
+          and _pool["failed_rounds"] == 4
+          and _pool["healthy_rounds"] == 0
+          and _pool["dry_trailing_rounds"] == 0, f"pool={_pool}")
+    # Healthy but dry rounds: URLs existed, code accepted nobody.
+    for _n, _region in ((5, "ca"), (6, "ca"), (7, "us"), (8, "us")):
+        inv.record_finding_round(book5, {
+            "round": _n, "postings": 4, "candidates": 5,
+            "with_urls": 3, "region": _region}, day=XDAY)
+    _pool = inv.compute_pool(book5, date=XDAY, target=30)
+    check("x: healthy dry rounds count, but the US floor (3) still "
+          "blocks EXHAUSTED at 2 US rounds",
+          _pool["verdict"] == "POOL_SHORT"
+          and _pool["healthy_rounds"] == 4
+          and _pool["us_rounds"] == 2
+          and _pool["dry_trailing_rounds"] == 4, f"pool={_pool}")
+    inv.record_finding_round(book5, {
+        "round": 9, "postings": 4, "candidates": 5, "with_urls": 2,
+        "region": "us"}, day=XDAY)
+    _pool = inv.compute_pool(book5, date=XDAY, target=30)
+    check("x: EXHAUSTED only once the US floor is met (3 healthy "
+          "US rounds, floors cleared)",
+          _pool["verdict"] == "EXHAUSTED"
+          and _pool["us_rounds"] == 3
+          and _pool["healthy_rounds"] == 5
+          and _pool["failed_rounds"] == 4, f"pool={_pool}")
+    # A legacy round (no with_urls recorded) stays healthy — the
+    # failure verdict needs the recorded evidence, never a guess.
+    _tmp6 = Path(tempfile.mkdtemp(prefix="inv_exhaust_legacy_"))
+    book6 = _tmp6 / "events.jsonl"
+    assert BASE not in book6.parents  # never a live path
+    inv.record_finding_round(book6, {"round": 1, "postings": 3,
+                                     "candidates": 7, "region": "us"},
+                             day=XDAY)
+    _pool = inv.compute_pool(book6, date=XDAY, target=30)
+    check("x: a round recorded without with_urls stays healthy "
+          "(no retroactive failure)",
+          _pool["healthy_rounds"] == 1 and _pool["failed_rounds"] == 0)
+    # The live config carries the raised floors (Wu, Dec 3, 2026).
+    _pf = (_rules.get("invitations") or {}).get("pool_first") or {}
+    check("x: rules.yaml pool_first carries the raised floors "
+          "(8 healthy rounds, 3 US rounds)",
+          _pf.get("min_finding_rounds_before_exhaustion") == 8
+          and _pf.get("min_us_rounds_before_exhaustion") == 3,
+          f"pool_first={_pf}")
+
     print(f"\n{'ALL PASS' if not FAILS else 'FAILURES: ' + ', '.join(FAILS)}"
           f" ({len(FAILS)} failed)")
     return 1 if FAILS else 0

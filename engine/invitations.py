@@ -99,10 +99,20 @@ _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # verdict, never run prose — it requires at least this many recorded
 # finding rounds today AND this many most-recent consecutive rounds
 # that added zero new accepted targets.
+# min_us_rounds_before_exhaustion (the user, Dec 3, 2026 — the
+# replenishment floor): EXHAUSTED additionally requires at least
+# this many HEALTHY US-region rounds. Wu's standing instruction
+# (Nov 24, 2026) is that contacto can never be run out — when the
+# applied-job contacts are exhausted, replenishment keeps drawing
+# fresh AI/ML/Data postings, California first, then US-wide. On
+# Dec 3, 2026 the day closed EXHAUSTED after ONE US round; a single
+# US round can never again be enough. The live floor values live in
+# rules.yaml invitations.pool_first; these are the fallbacks.
 DEFAULT_POOL_CFG = {
     "buffer_fraction": 0.5,
     "min_finding_rounds_before_exhaustion": 4,
     "dry_rounds_before_exhaustion": 2,
+    "min_us_rounds_before_exhaustion": 3,
 }
 
 
@@ -629,6 +639,27 @@ def compute_status(events_path, date=None,
 #                     rounds today AND the most recent
 #                     dry_rounds rounds each added ZERO new accepted
 #                     targets. Anything less is POOL_SHORT.
+#
+# FAILED ROUNDS + THE US REPLENISHMENT FLOOR (the user, Dec 3,
+# 2026): the Dec 3, 2026 run closed EXHAUSTED at 0 of 30 after 4
+# rounds (1 applied + 2 CA + only 1 US-wide) in which contacto
+# NAMED people for the applied jobs and the replenishment postings
+# but returned NO exact LinkedIn profile URL for anyone — under the
+# never-guess rule nobody could be code-accepted, so contacto data
+# failures burned all four rounds and the run stopped after a
+# single US round. Two code rules now prevent that close:
+#   * a round whose candidates carried NO usable profile URL
+#     (candidates > 0, with_urls == 0) is a FAILED round: it is
+#     excluded from the exhaustion arithmetic entirely — it counts
+#     neither toward min_finding_rounds nor toward the dry trailing
+#     run — and the run retries with FRESH postings instead of
+#     treating the supply as dry;
+#   * EXHAUSTED additionally requires at least
+#     min_us_rounds_before_exhaustion HEALTHY US-region rounds:
+#     Wu's standing instruction (Nov 24, 2026) is that contacto can
+#     never be run out, so the US-wide replenishment supply must be
+#     genuinely worked — California first, then US-wide, round
+#     after round — before a day may close short.
 # ------------------------------------------------------------------
 
 
@@ -747,10 +778,16 @@ def record_skips(events_path, packet, day: str | None = None) -> dict:
 def record_finding_round(events_path, packet,
                          day: str | None = None) -> dict:
     """Record ONE contacto finding round: {"round": int (required,
-    1-based, unique per day), "postings": int, "candidates": int,
-    "region": "applied"|"ca"|"us"}. A second record for the same
-    round number on the same day is REFUSED — rounds are evidence
-    for the exhaustion verdict and are never rewritten."""
+    1-based, unique per day), "postings": int, "candidates": int
+    (every person contacto named this round), "with_urls": int (of
+    those, how many carried an exact, usable LinkedIn profile URL —
+    the only ones a targets packet may carry), "region":
+    "applied"|"ca"|"us"}. A round with candidates > 0 and
+    with_urls == 0 is a FAILED round (the user, Dec 3, 2026):
+    compute_pool excludes it from the exhaustion arithmetic, and
+    the run retries with fresh postings. A second record for the
+    same round number on the same day is REFUSED — rounds are
+    evidence for the exhaustion verdict and are never rewritten."""
     if not isinstance(packet, dict):
         raise ValueError("REFUSED — a finding-round packet must be a "
                          "JSON object. Nothing was written.")
@@ -767,7 +804,7 @@ def record_finding_round(events_path, packet,
                 f"REFUSED — finding round {rnd} for {sday} is already "
                 f"recorded. Nothing was written.")
     fields: dict = {"day": sday, "round": rnd}
-    for key in ("postings", "candidates"):
+    for key in ("postings", "candidates", "with_urls"):
         val = packet.get(key)
         if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
             fields[key] = val
@@ -796,6 +833,7 @@ def compute_pool(events_path, date=None, target: int = DEFAULT_DAILY_TARGET,
     buffer_fraction = float(cfg["buffer_fraction"])
     min_rounds = int(cfg["min_finding_rounds_before_exhaustion"])
     dry_needed = int(cfg["dry_rounds_before_exhaustion"])
+    min_us_rounds = int(cfg["min_us_rounds_before_exhaustion"])
 
     status = compute_status(events_path, date=date, target=target)
     day = status["date"]
@@ -835,9 +873,27 @@ def compute_pool(events_path, date=None, target: int = DEFAULT_DAILY_TARGET,
     pool_needed = int(math.ceil(remaining * (1.0 + buffer_fraction))) \
         if remaining > 0 else 0
 
+    def _failed_round(e) -> bool:
+        """A FAILED round (the user, Dec 3, 2026): contacto returned
+        people (candidates > 0) but NONE carried a usable profile
+        URL (with_urls recorded as 0) — a contacto data failure, not
+        evidence the supply is dry. Rounds recorded before with_urls
+        existed carry no such evidence and stay healthy."""
+        cand = e.get("candidates")
+        urls = e.get("with_urls")
+        return (isinstance(cand, int) and not isinstance(cand, bool)
+                and cand > 0
+                and isinstance(urls, int) and not isinstance(urls, bool)
+                and urls == 0)
+
     round_numbers = sorted(rounds)
+    failed_numbers = [r for r in round_numbers if _failed_round(rounds[r])]
+    healthy_numbers = [r for r in round_numbers
+                       if r not in set(failed_numbers)]
+    us_rounds = sum(1 for r in healthy_numbers
+                    if str(rounds[r].get("region") or "") == "us")
     dry_trailing = 0
-    for rnd in reversed(round_numbers):
+    for rnd in reversed(healthy_numbers):
         if accepted_by_round.get(rnd, 0) == 0:
             dry_trailing += 1
         else:
@@ -847,7 +903,9 @@ def compute_pool(events_path, date=None, target: int = DEFAULT_DAILY_TARGET,
         verdict = "QUOTA_MET"
     elif pool_available >= pool_needed:
         verdict = "POOL_READY"
-    elif len(round_numbers) >= min_rounds and dry_trailing >= dry_needed:
+    elif (len(healthy_numbers) >= min_rounds
+          and dry_trailing >= dry_needed
+          and us_rounds >= min_us_rounds):
         verdict = "EXHAUSTED"
     else:
         verdict = "POOL_SHORT"
@@ -860,10 +918,14 @@ def compute_pool(events_path, date=None, target: int = DEFAULT_DAILY_TARGET,
         "pool_needed": pool_needed,
         "buffer_fraction": buffer_fraction,
         "finding_rounds": len(round_numbers),
+        "healthy_rounds": len(healthy_numbers),
+        "failed_rounds": len(failed_numbers),
+        "us_rounds": us_rounds,
         "accepted_by_round": {str(k): v for k, v
                               in sorted(accepted_by_round.items())},
         "dry_trailing_rounds": dry_trailing,
         "min_finding_rounds_before_exhaustion": min_rounds,
         "dry_rounds_before_exhaustion": dry_needed,
+        "min_us_rounds_before_exhaustion": min_us_rounds,
         "verdict": verdict,
     }

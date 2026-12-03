@@ -763,7 +763,13 @@ def _print_pool(sp: Spine, day=None) -> dict:
           f"{pool['accepted_today']}, skipped today "
           f"{pool['skipped_today']}, finding rounds "
           f"{pool['finding_rounds']} (dry trailing "
-          f"{pool['dry_trailing_rounds']})")
+          f"{pool['dry_trailing_rounds']}); healthy rounds "
+          f"{pool.get('healthy_rounds')} (failed "
+          f"{pool.get('failed_rounds')} — contacto named people but "
+          f"returned no usable profile URL, excluded from the "
+          f"exhaustion count), US rounds {pool.get('us_rounds')} of "
+          f"{pool.get('min_us_rounds_before_exhaustion')} needed "
+          f"before EXHAUSTED")
     return pool
 
 
@@ -1133,9 +1139,14 @@ def main() -> int:
     p_inv_round.add_argument(
         "packet", help="JSON packet for ONE contacto finding round "
                        "{\"round\": N, \"postings\": int, "
-                       "\"candidates\": int, \"region\": "
-                       "applied|ca|us} — the evidence an exhaustion "
-                       "verdict rests on")
+                       "\"candidates\": int (every person contacto "
+                       "named), \"with_urls\": int (of those, how "
+                       "many carried an exact usable LinkedIn "
+                       "profile URL), \"region\": applied|ca|us} — "
+                       "the evidence an exhaustion verdict rests "
+                       "on; a round with candidates > 0 and "
+                       "with_urls 0 is a FAILED round and never "
+                       "counts toward EXHAUSTED (Dec 3, 2026)")
     p_inv_round.add_argument("--date", default=None)
     p_inv_counter = inv.add_parser("counter")
     p_inv_counter.add_argument("--phase", choices=["start", "end"],

@@ -107,9 +107,13 @@ INVITE_EVENT_KEYS = {
     # (applied | ca | us). Written via `spine.py invite round`.
     # Together with the per-round accepted counts these are the ONLY
     # evidence an exhaustion claim may rest on (invitations.
-    # compute_pool).
+    # compute_pool). `with_urls` (Dec 3, 2026) counts how many of the
+    # round's candidates carried an exact, usable LinkedIn profile
+    # URL: a round with candidates > 0 and with_urls == 0 is a FAILED
+    # round (contacto data failure — people named, nobody usable),
+    # and compute_pool excludes it from the exhaustion arithmetic.
     "invite_finding_round": {"day", "round", "postings", "candidates",
-                             "region"},
+                             "region", "with_urls"},
 }
 INVITE_REQUIRED_KEYS = {
     "invite_sent": {"who", "day", "note", "source"},
