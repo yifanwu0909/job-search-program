@@ -87,6 +87,12 @@ from state import CT
 DEFAULT_DAILY_TARGET = 30
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
+# The fallback source label (the user, Dec 4, 2026 — mirrors
+# outreach_targets.LINKEDIN_SEARCH_SOURCE): people found by LinkedIn
+# People Search after contacto exhaustion. Kept as a literal here so
+# this module never imports the targets module at load time.
+LINKEDIN_SEARCH_SOURCE = "linkedin_search"
+
 # POOL-FIRST defaults (the user, Nov 30, 2026 — "replenish enough
 # before the sending; fix this in code"). Config lives in rules.yaml
 # invitations.pool_first; these are the fallbacks when the block is
@@ -174,7 +180,14 @@ def _validate_send(packet) -> dict:
     defaults to now), "source": str (required — the user, Nov 14, 2026:
     ALL outreach comes from contacto, burned into code; a send whose
     source is missing or is not contacto is REFUSED, so a
-    LinkedIn-found invitation can never enter the count of record)}."""
+    LinkedIn-found invitation can never enter the count of record —
+    with the ONE scoped exception of Dec 4, 2026: source
+    "linkedin_search" is a recognised label here, and record_invites
+    admits it ONLY when the day's code-accepted pool row for that
+    person itself carries source "linkedin_search", i.e. code
+    accepted them through the exhaustion-gated fallback in
+    outreach_targets; a linkedin_search send to anyone else is
+    refused there)}."""
     if not isinstance(packet, dict):
         raise ValueError("REFUSED — an invite packet must be a JSON "
                          "object. Nothing was written.")
@@ -192,19 +205,27 @@ def _validate_send(packet) -> dict:
                          "false (was a note attached to the "
                          "invitation?). Nothing was written.")
     # CONTACTO ONLY (the user, Nov 14, 2026 — burned into code): every
-    # recorded send must name its source, and the only accepted source
-    # is contacto (a saved-contacts hit from contacto step 0 counts —
+    # recorded send must name its source, and the accepted source is
+    # contacto (a saved-contacts hit from contacto step 0 counts —
     # it is part of contacto). A missing or non-contacto source means
     # the person was found on LinkedIn, which is not an outreach
     # source at all anymore; the send is refused and never counted.
+    # THE ONE EXCEPTION (the user, Dec 4, 2026): the label
+    # "linkedin_search" passes THIS shape check so record_invites can
+    # apply the real gate — the send records only when the person's
+    # code-accepted pool row for the day carries that same source,
+    # which outreach_targets grants solely after a code-computed
+    # EXHAUSTED verdict. Any other spelling of a LinkedIn source
+    # (my_network, people_search, ...) is still refused right here.
     src = " ".join(str(packet.get("source") or "").split()).lower()
     if not src:
         raise ValueError("REFUSED — packet key 'source' is required "
                          "and must be 'contacto' (the user, Nov 14, 2026: "
                          "all outreach comes from contacto). Nothing "
                          "was written.")
-    if not any(k in src for k in
-               ("contacto", "saved_contact", "saved contact")):
+    if src != LINKEDIN_SEARCH_SOURCE and not any(
+            k in src for k in
+            ("contacto", "saved_contact", "saved contact")):
         raise ValueError("REFUSED — source is not contacto "
                          f"({src!r}); LinkedIn-found people are not "
                          "an outreach source (the user, Nov 14, 2026). "
@@ -394,7 +415,13 @@ def record_invites(events_path, packet, send_identity_guard=False) -> dict:
     day's code-accepted pool; a failing send is refused like any
     other and the verified identity evidence (profile_url, sent_to)
     is stored on the event. Direct engine callers (tests, one-off
-    tools) keep the pre-guard behaviour by default."""
+    tools) keep the pre-guard behaviour by default.
+
+    Independently of the guard flag, a send labelled
+    "linkedin_search" (the user, Dec 4, 2026 fallback) records only
+    when the day's pool row for that person carries the same source
+    — proof code accepted them through the exhaustion-gated
+    fallback path in outreach_targets."""
     if isinstance(packet, dict) and isinstance(packet.get("invites"), list):
         packets = packet["invites"]
     elif isinstance(packet, dict):
@@ -404,7 +431,15 @@ def record_invites(events_path, packet, send_identity_guard=False) -> dict:
                          "or {\"invites\": [...]}. Nothing was written.")
     events = invite_events(events_path)
     seen = _sent_index(events)
-    pool = _pool_index(events) if send_identity_guard else {}
+    # The pool index serves the send-identity guard AND the
+    # linkedin_search fallback gate below; build it when either
+    # needs it.
+    _needs_pool = send_identity_guard or any(
+        isinstance(p, dict)
+        and " ".join(str(p.get("source") or "").split()).lower()
+        == LINKEDIN_SEARCH_SOURCE
+        for p in packets)
+    pool = _pool_index(events) if _needs_pool else {}
     recorded, refused = [], []
     for pkt in packets:
         try:
@@ -412,6 +447,31 @@ def record_invites(events_path, packet, send_identity_guard=False) -> dict:
         except ValueError as exc:
             refused.append({"packet": pkt, "error": str(exc)})
             continue
+        if fields["source"] == LINKEDIN_SEARCH_SOURCE:
+            # LINKEDIN-SEARCH FALLBACK GATE (the user, Dec 4, 2026):
+            # a linkedin_search send records ONLY when code accepted
+            # that person into the day's pool AS a linkedin_search
+            # target — acceptance that outreach_targets grants solely
+            # when the fallback is enabled and the pool verdict,
+            # computed from the recorded rounds, is EXHAUSTED. A
+            # linkedin_search send to a contacto-accepted person, or
+            # to anyone code never accepted, is refused: the label
+            # alone never earns a count.
+            row = pool.get(fields["day"], {}).get(
+                normalize_person(fields["who"]))
+            row_src = " ".join(
+                str((row or {}).get("source") or "").split()).lower()
+            if row is None or row_src != LINKEDIN_SEARCH_SOURCE:
+                refused.append({
+                    "packet": pkt,
+                    "error": "REFUSED — LINKEDIN-SEARCH FALLBACK: "
+                             f"{fields['who']} was not code-accepted "
+                             f"as a linkedin_search target for "
+                             f"{fields['day']} (the fallback opens "
+                             f"only on a code-computed EXHAUSTED pool "
+                             f"verdict). Nothing was written for this "
+                             f"send."})
+                continue
         if send_identity_guard:
             row = pool.get(fields["day"], {}).get(
                 normalize_person(fields["who"]))

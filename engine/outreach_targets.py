@@ -24,7 +24,17 @@ A target is ACCEPTED only when ALL of these hold:
     a target labelled with any other source — LinkedIn search, My
     Network suggestions, the Premium hiring list — is refused; if
     contacto finds nobody for a job, the run moves to the next job and
-    never searches LinkedIn for outreach);
+    never searches LinkedIn for outreach) — with ONE scoped exception
+    (the user, Dec 4, 2026 — "if contacto exhausted, do the good old
+    linkedin people search on AI technical recruiters"): a target
+    labelled "linkedin_search" is accepted ONLY when the fallback is
+    enabled in config (invitations.linkedin_search_fallback), the
+    day's pool verdict — computed by code from the recorded finding
+    rounds via invitations.compute_pool and handed in by spine.py as
+    `pool_verdict`, never asserted by the run — is EXHAUSTED, and the
+    target is flagged "replenishment": true, so it must ALSO pass the
+    replenishment gate below (AI technical recruiter title + US
+    location). Any other non-contacto source stays refused;
   * REPLENISHMENT (the user, Nov 23, 2026; widened Nov 24, 2026, with
     the order refined the same day — California first, US-wide only
     when California yields no more): when the contacto pool for the
@@ -58,6 +68,13 @@ from __future__ import annotations
 import re
 
 GROUP_ORDER = ("recruiting", "leadership", "senior_ic", "manager")
+
+# The fallback source label (the user, Dec 4, 2026): people found by
+# LinkedIn People Search after contacto exhaustion. Distinct from
+# every other label so the pool record and the send record can prove
+# which path a person came through (invitations.py checks it again
+# at record time).
+LINKEDIN_SEARCH_SOURCE = "linkedin_search"
 
 # US state abbreviations (USPS, incl. DC). LinkedIn profile locations and
 # search snippets very often carry ONLY the abbreviation ("San Jose, CA",
@@ -115,12 +132,24 @@ def classify_title(title: str, allow_groups: dict) -> str | None:
 
 
 def validate_targets(packet, hiring_cfg: dict, blocked_keys,
-                     exclude: dict | None = None) -> dict:
+                     exclude: dict | None = None,
+                     fallback_cfg: dict | None = None,
+                     pool_verdict: str | None = None) -> dict:
     """Validate one contacto packet. Returns accepted/rejected lists.
 
     Raises ValueError on a malformed packet (no targets list) — the
     packet is refused whole, like gate packets; nothing is decided
     from prose.
+
+    `fallback_cfg` + `pool_verdict` (the user, Dec 4, 2026): the
+    LinkedIn-search fallback gate. `fallback_cfg` is rules.yaml
+    invitations.linkedin_search_fallback; `pool_verdict` is the
+    day's verdict from invitations.compute_pool, computed by the
+    caller (spine.py) from the recorded finding rounds BEFORE this
+    packet is decided — code reads exhaustion from the book, never
+    from a flag the run asserts. Both default to None (fallback
+    closed), so direct callers keep the Nov 14, 2026 behaviour:
+    every non-contacto source refused.
 
     `exclude` (the user, Nov 30, 2026 — pool-first fix): a mapping of
     normalized person name -> refusal reason, built by the caller
@@ -201,6 +230,18 @@ def validate_targets(packet, hiring_cfg: dict, blocked_keys,
         # list, people-viewers) is refused — the run may not invite from
         # LinkedIn-found people at all, and may not slip a person past
         # code by leaving the source off.
+        # THE ONE EXCEPTION (the user, Dec 4, 2026): source
+        # "linkedin_search" — LinkedIn People Search for AI technical
+        # recruiters — opens ONLY when ALL of these hold: the fallback
+        # is enabled in config (invitations.linkedin_search_fallback),
+        # the day's code-computed pool verdict is EXHAUSTED (contacto
+        # genuinely run out under the pool-first floors; spine.py
+        # computes it from the recorded rounds — the run cannot assert
+        # it), and the target is flagged replenishment, so the
+        # replenishment gate below (recruiter title carrying an
+        # AI/ML/data keyword + US location) still decides. With the
+        # fallback disabled or unconfigured the label is refused
+        # exactly like any other non-contacto source, as before.
         if cfg.get("contacto_only"):
             src = str(t.get("source") or "").strip().lower()
             if not src:
@@ -208,8 +249,19 @@ def validate_targets(packet, hiring_cfg: dict, blocked_keys,
                 continue
             if not any(k in src for k in
                        ("contacto", "saved_contact", "saved contact")):
-                refuse("non_contacto_source_refused")
-                continue
+                if src != LINKEDIN_SEARCH_SOURCE:
+                    refuse("non_contacto_source_refused")
+                    continue
+                fb = fallback_cfg or {}
+                if fb.get("enabled") is not True:
+                    refuse("non_contacto_source_refused")
+                    continue
+                if pool_verdict != "EXHAUSTED":
+                    refuse("linkedin_search_pool_not_exhausted")
+                    continue
+                if t.get("replenishment") is not True:
+                    refuse("linkedin_search_not_replenishment_target")
+                    continue
         if str(t.get("type") or "").strip().lower() == "peer":
             refuse("peer_type_labelled_by_finder")
             continue
@@ -232,7 +284,10 @@ def validate_targets(packet, hiring_cfg: dict, blocked_keys,
             # REPLENISHMENT GATE (the user, Nov 23, 2026; US-wide Nov 24,
             # 2026): contacto-found general AI technical recruiters for
             # ML/Data — recruiter title, an AI/ML/data keyword in the
-            # title, US location.
+            # title, US location. The Dec 4, 2026 linkedin_search
+            # fallback targets are flagged replenishment too and pass
+            # through THIS SAME gate — the fallback changes where the
+            # people were found, never who qualifies.
             rep = cfg.get("replenishment_when_pool_exhausted") or {}
             if rep.get("enabled") is not True:
                 refuse("replenishment_not_enabled")

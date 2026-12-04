@@ -643,22 +643,39 @@ invitations:
                                  # drafting is never used).
     finder: "career-ops contacto (steps 0-3, WebSearch, no LinkedIn login)"
     contacto_only: true          # ALL OUTREACH FROM CONTACTO (design note): contacto is
-                                 # the ONLY source of outreach people. The original LinkedIn
-                                 # fill sources are OFF — no Premium people-hiring list, no
-                                 # My Network / "People you may know" / "Suggestions for you",
-                                 # no LinkedIn People Search, no people-viewers lists.
+                                 # the DEFAULT and only source of outreach people. The
+                                 # original LinkedIn fill sources are OFF — no Premium
+                                 # people-hiring list, no My Network / "People you may
+                                 # know" / "Suggestions for you", no people-viewers lists,
+                                 # and no LinkedIn People Search — with ONE scoped
+                                 # exception (Dec 4, 2026): the linkedin_search_fallback
+                                 # block under invitations below, which opens LinkedIn
+                                 # People Search for AI technical recruiters ONLY after
+                                 # the pool verdict is EXHAUSTED.
     on_no_contact_found: "skip_role_move_to_next_job"
                                  # IF CONTACTO FINDS NOBODY for a job (design note):
                                  # log it for that job and GO TO THE NEXT JOB. Never fall
                                  # back to searching LinkedIn for that job. If every job in
                                  # the pool is worked and the day's 30 target is not reached,
                                  # the run ends short and reports the real number — it does
-                                 # NOT fill the gap from LinkedIn.
-    linkedin_search_for_outreach: "never"
-                                 # NO LINKEDIN SEARCHING FOR OUTREACH AT ALL (design note): LinkedIn is used only to open the exact profile
-                                 # link contacto returned, verify current employment there,
-                                 # send that one invitation, and confirm it in Sent.
-    fill_sources: []             # no fill sources remain (see contacto_only above)
+                                 # NOT fill the gap from LinkedIn. (The Dec 4, 2026
+                                 # fallback is NOT a per-job fallback: it opens only
+                                 # after the whole day's pool verdict is EXHAUSTED, and
+                                 # only for general AI technical recruiters.)
+    linkedin_search_for_outreach: "never_except_linkedin_search_fallback_after_exhaustion"
+                                 # NO LINKEDIN SEARCHING FOR OUTREACH (design note),
+                                 # ONE EXCEPTION (Dec 4, 2026 — "if contacto exhausted,
+                                 # do the good old linkedin people search on AI technical
+                                 # recruiters"): LinkedIn is used only to open the exact
+                                 # profile link contacto returned, verify current
+                                 # employment there, send that one invitation, and
+                                 # confirm it in Sent — and, only under the
+                                 # linkedin_search_fallback block below, to run People
+                                 # Search for AI technical recruiters once contacto is
+                                 # code-verdict EXHAUSTED.
+    fill_sources: []             # no fill sources remain (see contacto_only above); the
+                                 # Dec 4, 2026 fallback is not a fill source — it is
+                                 # separately gated in code (see linkedin_search_fallback).
     replenishment_when_pool_exhausted:
                                  # REPLENISHMENT (Nov 23, 2026; WIDENED Nov 24,
                                  # 2026; ORDER REFINED the same day — California
@@ -714,6 +731,42 @@ invitations:
       leadership: ["director", "head of", "vice president", "chief", "cto", "ceo", "president", "vp"]
       senior_ic: ["staff", "principal", "team lead", "tech lead", "lead"]
       manager: ["manager"]
+  linkedin_search_fallback:      # LINKEDIN PEOPLE SEARCH FALLBACK (Dec 4, 2026 — "if
+                                 # contacto exhausted, do the good old linkedin people
+                                 # search on AI technical recruiters"): the ONE exception
+                                 # to contacto-only above. When the day's pool verdict is
+                                 # EXHAUSTED — contacto genuinely run out under the
+                                 # pool_first floors (>= 8 healthy rounds, >= 3 healthy
+                                 # US rounds, the last 2 healthy rounds dry), computed by
+                                 # code from the recorded finding rounds, never asserted
+                                 # by the run — AND quota remains, LinkedIn People Search
+                                 # becomes an allowed source for AI TECHNICAL RECRUITERS
+                                 # ONLY: replenishment-shaped targets (recruiter title
+                                 # carrying a technical/AI/ML/data keyword from
+                                 # hiring_contacts.replenishment_when_pool_exhausted, US
+                                 # location), worked California first, then US-wide.
+                                 # Targets and sends carry source "linkedin_search" and
+                                 # replenishment: true. Enforced in code:
+                                 # program/outreach_targets.py refuses a linkedin_search
+                                 # target unless this block is enabled AND the
+                                 # code-computed verdict handed in by spine.py is
+                                 # EXHAUSTED; program/invitations.py records a
+                                 # linkedin_search send only when the day's pool row
+                                 # for that person carries the same source. The peer
+                                 # filter, the blocked-company check, and the
+                                 # send-identity guard apply unchanged. Every other
+                                 # non-contacto source stays refused, exactly as before.
+    enabled: true
+    trigger: "pool_exhausted"    # the compute_pool verdict EXHAUSTED (which itself implies
+                                 # remaining quota > 0; QUOTA_MET never opens the fallback).
+    scope: "ai_technical_recruiters_only"
+    source_label: "linkedin_search"
+    order: "california_first_then_us_wide"
+                                 # run-level order, like contacto replenishment: CA
+                                 # recruiters first, US-wide only when California
+                                 # yields no more. Code enforces the US boundary,
+                                 # not the order.
+    enforced_by: "program/outreach_targets.py (acceptance) + program/invitations.py (record) via `spine.py invite targets` / `spine.py invite record` (Dec 4, 2026)"
 
 true_blockers:
   # Park STAGED FOR TAP SESSION only at a blocker ACTUALLY reached (first-touch

@@ -277,9 +277,11 @@ def main() -> int:
           _rej.get("Former") == "current_employment_not_verified")
     check("t: missing profile link rejected",
           _rej.get("Nolink") == "not_a_linkedin_profile_link")
-    check("t: config carries contacto_only (the user, Nov 14 2026)",
+    check("t: config carries contacto_only (the user, Nov 14 2026; "
+          "the Dec 4 2026 fallback is the one named exception)",
           _hc.get("contacto_only") is True
-          and _hc.get("linkedin_search_for_outreach") == "never")
+          and _hc.get("linkedin_search_for_outreach")
+          == "never_except_linkedin_search_fallback_after_exhaustion")
     check("t: target with NO source label rejected (contacto only)",
           _rej.get("Nosrc") == "source_missing_contacto_only")
     check("t: target labelled LinkedIn search rejected (contacto only)",
@@ -665,6 +667,188 @@ def main() -> int:
           _pf.get("min_finding_rounds_before_exhaustion") == 8
           and _pf.get("min_us_rounds_before_exhaustion") == 3,
           f"pool_first={_pf}")
+
+    # --- linkedin_search fallback (the user, Dec 4, 2026) -------------
+    # Wu's ONE scoped exception to contacto-only: "if contacto
+    # exhausted, do the good old linkedin people search on AI
+    # technical recruiters." The gate is the pool verdict computed by
+    # code from the recorded finding rounds (spine.py hands it to
+    # validate_targets) — never a state the run asserts — plus the
+    # fallback config block, plus the replenishment shape (AI
+    # technical recruiter, US location). The record path re-checks:
+    # a linkedin_search send counts only for a person code accepted
+    # into the day's pool AS a linkedin_search target.
+    _fb = (_rules.get("invitations") or {}).get(
+        "linkedin_search_fallback") or {}
+    check("l: config carries the linkedin_search_fallback block, "
+          "enabled, AI technical recruiters only",
+          _fb.get("enabled") is True
+          and _fb.get("trigger") == "pool_exhausted"
+          and _fb.get("scope") == "ai_technical_recruiters_only"
+          and _fb.get("source_label") == "linkedin_search",
+          f"fallback={_fb}")
+
+    def _ls(person, title, location="San Francisco, California",
+            replenishment=True):
+        t = _t(person, title, typ="recruiter", source="linkedin_search")
+        t["location"] = location
+        if replenishment:
+            t["replenishment"] = True
+        return t
+
+    # (a) refused while the pool is NOT exhausted — every non-final
+    # verdict refuses, and so does a disabled/absent fallback block.
+    for _verdict in ("POOL_SHORT", "POOL_READY", "QUOTA_MET", None):
+        _out = ot.validate_targets(
+            {"targets": [_ls("Early Bird", "AI Technical Recruiter")]},
+            _hc, _blocked, fallback_cfg=_fb, pool_verdict=_verdict)
+        check(f"l: linkedin_search target refused at verdict "
+              f"{_verdict}", _out["accepted"] == []
+              and _out["rejected"][0]["reason"]
+              == "linkedin_search_pool_not_exhausted",
+              f"out={_out}")
+    _out = ot.validate_targets(
+        {"targets": [_ls("Early Bird", "AI Technical Recruiter")]},
+        _hc, _blocked, fallback_cfg={"enabled": False},
+        pool_verdict="EXHAUSTED")
+    check("l: fallback disabled refuses like any non-contacto source",
+          _out["accepted"] == []
+          and _out["rejected"][0]["reason"]
+          == "non_contacto_source_refused", f"out={_out}")
+    _out = ot.validate_targets(
+        {"targets": [_ls("Early Bird", "AI Technical Recruiter")]},
+        _hc, _blocked)
+    check("l: no fallback args at all keeps the Nov 14 behaviour",
+          _out["accepted"] == []
+          and _out["rejected"][0]["reason"]
+          == "non_contacto_source_refused", f"out={_out}")
+    # (b) accepted after exhaustion — CA and US-wide alike (the
+    # CA-first order is the run's; code enforces the US boundary).
+    _out = ot.validate_targets({"targets": [
+        _ls("Fay Fallback", "AI Technical Recruiter"),
+        _ls("Uli Us", "ML Technical Recruiter", location="Austin, TX"),
+    ]}, _hc, _blocked, fallback_cfg=_fb, pool_verdict="EXHAUSTED")
+    check("l: US AI technical recruiters accepted after exhaustion",
+          {r["person"] for r in _out["accepted"]}
+          == {"Fay Fallback", "Uli Us"}, f"out={_out}")
+    # (c) the replenishment shape still decides after exhaustion:
+    # peers, non-recruiters, keyword-less recruiters, non-US
+    # locations, and unflagged targets all refuse.
+    _out = ot.validate_targets({"targets": [
+        _ls("Peer Person", "Senior Data Scientist"),
+        _ls("Dir Person", "Director of Data Science"),
+        _ls("Gen Person", "Recruiter"),
+        _ls("Lon Person", "AI Technical Recruiter",
+            location="London, England, United Kingdom"),
+        _ls("Unflagged", "AI Technical Recruiter", replenishment=False),
+    ]}, _hc, _blocked, fallback_cfg=_fb, pool_verdict="EXHAUSTED")
+    _rej = {r["person"]: r["reason"] for r in _out["rejected"]}
+    check("l: fallback accepts nobody in the refusal packet",
+          _out["accepted"] == [], f"out={_out}")
+    check("l: peer title refused even after exhaustion",
+          _rej.get("Peer Person") == "peer_or_below_no_influence_title",
+          f"rejected={_rej}")
+    check("l: non-recruiter title refused even after exhaustion",
+          _rej.get("Dir Person") == "replenishment_not_recruiter_title",
+          f"rejected={_rej}")
+    check("l: recruiter without AI/ML/data keyword refused",
+          _rej.get("Gen Person") == "replenishment_title_not_ai_ml_data",
+          f"rejected={_rej}")
+    check("l: non-US location refused even after exhaustion",
+          _rej.get("Lon Person") == "replenishment_location_not_us",
+          f"rejected={_rej}")
+    check("l: linkedin_search target without the replenishment flag "
+          "refused", _rej.get("Unflagged")
+          == "linkedin_search_not_replenishment_target",
+          f"rejected={_rej}")
+    # (e) contacto flow unchanged with the fallback machinery present:
+    # a contacto replenishment recruiter still validates on a
+    # non-exhausted day, and a plain contacto target is untouched.
+    _connie = _t("Connie Contacto", "AI Technical Recruiter",
+                 typ="recruiter", source="contacto")
+    _connie["location"] = "San Francisco, California"
+    _connie["replenishment"] = True
+    _out = ot.validate_targets({"targets": [
+        _connie,
+        _t("Rita", "Senior Technical Recruiter", typ="recruiter"),
+    ]}, _hc, _blocked, fallback_cfg=_fb, pool_verdict="POOL_SHORT")
+    check("l: contacto targets validate exactly as before",
+          {r["person"] for r in _out["accepted"]}
+          == {"Connie Contacto", "Rita"}, f"out={_out}")
+
+    # (d) the full book path: drive a fresh book to a code-computed
+    # EXHAUSTED under the LIVE pool floors, accept a fallback target
+    # against that verdict, and record its guarded send.
+    _tmp7 = Path(tempfile.mkdtemp(prefix="inv_fallback_"))
+    book7 = _tmp7 / "events.jsonl"
+    assert BASE not in book7.parents  # never a live path
+    FDAY = "2026-12-04"
+    FTS = "2026-12-04T12:00:00-06:00"
+    _pfcfg = dict(inv.DEFAULT_POOL_CFG)
+    for _k in _pfcfg:
+        if _pf.get(_k) is not None:
+            _pfcfg[_k] = _pf[_k]
+    for _n, _region in ((1, "applied"), (2, "ca"), (3, "ca"),
+                        (4, "us"), (5, "us"), (6, "us"), (7, "us"),
+                        (8, "us")):
+        inv.record_finding_round(book7, {
+            "round": _n, "postings": 4, "candidates": 5,
+            "with_urls": 3, "region": _region}, day=FDAY)
+    _pool = inv.compute_pool(book7, date=FDAY, target=30,
+                             pool_cfg=_pfcfg)
+    check("l: the driven book computes EXHAUSTED under the live "
+          "floors", _pool["verdict"] == "EXHAUSTED", f"pool={_pool}")
+    _fay = _ls("Fay Fallback", "AI Technical Recruiter")
+    _fay["link"] = "https://www.linkedin.com/in/fay-fallback"
+    _out = ot.validate_targets({"targets": [_fay]}, _hc, _blocked,
+                               fallback_cfg=_fb,
+                               pool_verdict=_pool["verdict"])
+    check("l: fallback target accepted against the computed verdict",
+          len(_out["accepted"]) == 1, f"out={_out}")
+    _acc = inv.record_accepted(book7, _out["accepted"], FDAY)
+    check("l: fallback target recorded into the pool with its "
+          "source", len(_acc["recorded"]) == 1
+          and _acc["recorded"][0].get("source") == "linkedin_search",
+          f"recorded={_acc}")
+    _r = inv.record_invites(book7, {
+        "person": "Fay Fallback", "note": True,
+        "source": "linkedin_search", "ts": FTS,
+        "profile_name": "Fay Fallback",
+        "profile_url": "https://www.linkedin.com/in/fay-fallback/",
+        "surface": "profile_page", "sent_to": "Fay Fallback"},
+        send_identity_guard=True)
+    check("l: guarded linkedin_search send records after exhaustion",
+          len(_r["recorded"]) == 1 and _r["refused"] == []
+          and _r["recorded"][0].get("source") == "linkedin_search",
+          f"res={_r}")
+    check("l: the fallback send counts toward the day",
+          inv.compute_status(book7, date=FDAY)["sent_on_date"] == 1)
+    # A linkedin_search send to a CONTACTO-accepted person refuses:
+    # the label must match the acceptance path, not just the pool.
+    inv.record_accepted(book7, [
+        {"person": "Connie Contacto", "source": "contacto",
+         "company": "Acme", "role": "Data Scientist",
+         "link": "https://www.linkedin.com/in/connie-contacto"}],
+        FDAY)
+    _r = inv.record_invites(book7, {
+        "person": "Connie Contacto", "note": True,
+        "source": "linkedin_search", "ts": FTS,
+        "profile_name": "Connie Contacto",
+        "profile_url": "https://www.linkedin.com/in/connie-contacto",
+        "surface": "profile_page", "sent_to": "Connie Contacto"},
+        send_identity_guard=True)
+    check("l: linkedin_search send refused for a contacto-accepted "
+          "person", _r["recorded"] == [] and len(_r["refused"]) == 1
+          and "LINKEDIN-SEARCH FALLBACK" in _r["refused"][0]["error"],
+          f"res={_r}")
+    _r = inv.record_invites(book7, {
+        "person": "Never Accepted", "note": True,
+        "source": "linkedin_search", "ts": FTS})
+    check("l: linkedin_search send refused for a person code never "
+          "accepted", _r["recorded"] == []
+          and "LINKEDIN-SEARCH FALLBACK" in _r["refused"][0]["error"])
+    check("l: refused fallback sends never moved the count (still 1)",
+          inv.compute_status(book7, date=FDAY)["sent_on_date"] == 1)
 
     print(f"\n{'ALL PASS' if not FAILS else 'FAILURES: ' + ', '.join(FAILS)}"
           f" ({len(FAILS)} failed)")

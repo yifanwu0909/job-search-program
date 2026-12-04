@@ -780,9 +780,22 @@ def cmd_invite_targets(sp: Spine, args) -> int:
     from datetime import datetime as _dt
     today = _dt.now(state_mod.CT).strftime("%Y-%m-%d")
     exclude = invitations_mod.exclude_map(sp.events_path, today)
+    # LINKEDIN-SEARCH FALLBACK GATE (the user, Dec 4, 2026): the
+    # day's pool verdict is computed HERE, from the recorded finding
+    # rounds in the event book, BEFORE this packet is decided, and
+    # handed to validate_targets together with the fallback config —
+    # a linkedin_search target is accepted only on a code-computed
+    # EXHAUSTED verdict, never on a state the run asserts.
+    inv_cfg = sp.rules.get("invitations") or {}
+    fallback_cfg = inv_cfg.get("linkedin_search_fallback") or {}
+    pool_now = invitations_mod.compute_pool(
+        sp.events_path, date=today, target=_invite_target(sp),
+        pool_cfg=_invite_pool_cfg(sp))
     try:
         out = outreach_targets_mod.validate_targets(
-            packet, cfg, blocked, exclude=exclude)
+            packet, cfg, blocked, exclude=exclude,
+            fallback_cfg=fallback_cfg,
+            pool_verdict=pool_now["verdict"])
     except ValueError as e:
         print(str(e))
         return 2
@@ -1125,7 +1138,11 @@ def main() -> int:
                        "pool-first exclusions from the event book), "
                        "records the accepted into the day's pool, and "
                        "prints the pool verdict; invite ONLY the "
-                       "accepted")
+                       "accepted. Fallback (Dec 4, 2026): targets with "
+                       "source \"linkedin_search\" and replenishment "
+                       "true are decided against invitations."
+                       "linkedin_search_fallback and the day's "
+                       "code-computed pool verdict (EXHAUSTED only)")
     p_inv_pool = inv.add_parser("pool")
     p_inv_pool.add_argument("--date", default=None)
     p_inv_pool.add_argument("--json", action="store_true")
