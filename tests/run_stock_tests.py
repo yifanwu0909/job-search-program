@@ -612,6 +612,47 @@ def main() -> int:
               rec.get("state") == "bench"
               and rec.get("verified") is True, str(out))
 
+        # OLD-COMPANY FALLBACK (Wu, Dec 16, 2026): new companies
+        # exhausted -> a DIFFERENT job at an already-applied company
+        # stocks; the SAME job still drops, absolute.
+        out = stock.record({"items": [
+            item("Fixture Corp", "Data Engineer",
+                 url="https://example.com/fixture-data-eng",
+                 new_companies_exhausted=True)]}, log_path=log)
+        rec = out["recorded"][0] if out["recorded"] else {}
+        log_text = log.read_text(encoding="utf-8")
+        check("m3b old-company fallback: different job at an "
+              "applied company stocks to the bench when the form "
+              "marks new companies exhausted",
+              rec.get("state") == "bench"
+              and rec.get("verified") is True
+              and rec.get("old_company_fallback") is True
+              and "OLD-COMPANY FALLBACK" in log_text, str(out))
+
+        out = stock.record({"items": [
+            item("Fixture Corp", "Data Scientist",
+                 url="https://example.com/fixture-ds-repost",
+                 new_companies_exhausted=True)]}, log_path=log)
+        rec = out["recorded"][0] if out["recorded"] else {}
+        check("m3c old-company fallback: the SAME job at an "
+              "applied company still drops (same-job dedupe "
+              "absolute), even with the exhaustion flag",
+              rec.get("gate") == "DROPPED_DUPLICATE_COMPANY"
+              and rec.get("state") == "skipped_duplicate",
+              str(out))
+
+        out = stock.record({"items": [
+            item("Fixture Corp", "Product Analyst",
+                 url="https://example.com/fixture-analyst")]},
+            log_path=log)
+        rec = out["recorded"][0] if out["recorded"] else {}
+        check("m3d no exhaustion flag: a different job at an "
+              "applied company still drops as a duplicate company "
+              "(fallback is opt-in per form)",
+              rec.get("gate") == "DROPPED_DUPLICATE_COMPANY"
+              and rec.get("state") == "skipped_duplicate",
+              str(out))
+
         # Screen forms: no gate counts, no pay research — the
         # program records the screen drop itself (the alert lane
         # has no pay data at list stage).

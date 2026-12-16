@@ -353,7 +353,13 @@ on sight, no exemption; (2) DUPLICATION — a company already in the
 all-time applied record is dropped before the gate; the only
 exemption is a the user-directed or recruiter-requested one-off, marked
 with a top-level "wu_directed": true on the item (the blacklist
-has NO exemption); (3) the Revelio gate (LinkedIn fallback when
+has NO exemption); plus the OLD-COMPANY FALLBACK (Wu, Dec 16,
+2026): when discovery has run out of NEW companies for the
+window, mark the item "new_companies_exhausted": true and a
+DIFFERENT job at an already-applied company is admitted — code
+verifies it is not the same job (posting/ATS id, role title,
+LinkedIn job id, URL), and a same job still drops; (3) the
+Revelio gate (LinkedIn fallback when
 the company is not on Revelio). record() runs screens 1 and 2
 itself on every form. A fresh list candidate can also be handed
 in as a SCREEN FORM — gate {"screen_only": true} and NO pay
@@ -687,6 +693,38 @@ def _is_duplicate(raw: dict, log_state, raw_log: str,
     return False, None
 
 
+def _is_same_job(raw: dict, log_state, raw_log: str,
+                 ids_map: dict | None = None) -> bool:
+    """SAME-JOB check for the OLD-COMPANY FALLBACK (Wu, Dec 16, 2026):
+    strict posting identity only — a shared employer/ATS posting id,
+    company + abbreviation-expanded role-title equality, the same
+    LinkedIn job id, or the exact apply URL already in the log. This
+    is posting_identity's own standard, WITHOUT _is_duplicate's fuzzy
+    role-token overlap: a genuinely different role at the same company
+    (Data Scientist vs the Senior Data Scientist already applied to)
+    is a different job and must not read as the same one. Same-job
+    dedupe itself stays absolute — a True here is never overridden."""
+    norm = state_mod.normalize_company(raw["company"])
+    ljid = (raw.get("linkedin_job_id") or "").strip()
+    cand_ids = posting_identity_mod.candidate_ids(raw)
+    cand_role_key = posting_identity_mod.role_key(raw["company"],
+                                                  raw["role"])
+    for it in log_state.items.values():
+        if ljid and it.linkedin_job_id == ljid:
+            return True
+        if it.company and state_mod.normalize_company(it.company) == norm:
+            if cand_ids and ids_map and \
+                    cand_ids & ids_map.get(it.id, set()):
+                return True
+            if cand_role_key[1] and \
+                    posting_identity_mod.role_key(it.company,
+                                                  it.role) == cand_role_key:
+                return True
+    if raw["url"].strip() in raw_log:
+        return True
+    return False
+
+
 def _append_blocked_to_log(log_path, details: list) -> list:
     """Append India-majority blocks to the log's Blocked companies
     section — BY CODE (the user, Nov 13, 2026: the code appends the
@@ -782,6 +820,8 @@ def record(form: dict, log_path: Path = LOG_PATH,
     never_txt = "/".join(str(n) for n in _never) if _never \
         else "never-name employers"
     gate_cfg = rules.get("gate") or {}
+    scr_cfg = rules.get("screening") or {}
+    ocf_cfg = scr_cfg.get("old_company_fallback") or {}
     pay_cfg = rules.get("pay_filter") or {}
     disc_cfg = rules.get("discovery") or {}
     age_limit = disc_cfg.get("max_posting_age_hours")
@@ -906,18 +946,45 @@ def record(form: dict, log_path: Path = LOG_PATH,
         # a blocked company is declined on sight, absolute, no
         # exemption; (2) DUPLICATION second: a company already in
         # the all-time applied record is dropped before any gate
-        # math (the ONLY exemption: a the user-directed or
+        # math (exemptions: a the user-directed or
         # recruiter-requested one-off, marked "wu_directed": true
-        # on the form); (3) the Revelio gate in the verdict chain
+        # on the form; and the OLD-COMPANY FALLBACK, Wu, Dec 16,
+        # 2026 — new companies exhausted, different job only, see
+        # the screen below); (3) the Revelio gate in the verdict chain
         # below. Both screens read the program's own records — no
         # website is opened for either screen.
         _norm_company = state_mod.normalize_company(raw["company"])
         screen = None
+        old_company_fallback = False
         if _norm_company in blocked_set:
             screen = "blocked"
         elif not raw.get("wu_directed") and \
                 _norm_company in applied_companies:
-            screen = "duplicate"
+            # OLD-COMPANY FALLBACK (Wu, Dec 16, 2026 — "if you
+            # exhausted new company, keep applying for old company.
+            # just make sure it's not the same job"): the duplication
+            # screen drops a repeat company ONLY while new-company
+            # supply remains. When the worker's discovery for the
+            # window has run out of new companies — the form carries
+            # "new_companies_exhausted": true, the same form-flag
+            # pattern as the wu_directed exemption — code itself
+            # verifies the one hard condition: this posting is NOT
+            # the same job as anything on record (_is_same_job:
+            # posting/ATS id, expanded role title, LinkedIn job id,
+            # or exact URL). A same job is still dropped here,
+            # absolute and unchanged; a genuinely different job
+            # proceeds through the FULL pipeline below (Revelio gate,
+            # pay, role vetting — nothing else is waived, and a
+            # screen_only form never qualifies: it errors as a
+            # passed screen, i.e. vet fully first). The blacklist
+            # above has no fallback either.
+            if ocf_cfg.get("enabled") is True and \
+                    raw.get("new_companies_exhausted") is True and \
+                    not _is_same_job(raw, log_state, raw_log,
+                                     ids_map=prior_ids_map):
+                old_company_fallback = True
+            else:
+                screen = "duplicate"
         if (raw.get("gate") or {}).get("screen_only") is True \
                 and screen is None:
             errors.append({"item": label, "error":
@@ -928,7 +995,13 @@ def record(form: dict, log_path: Path = LOG_PATH,
                            "vetting, pay research) and stock the "
                            "full form (the user, Nov 13, 2026)"})
             continue
-        dup, existing_id = (False, None) if screen else \
+        # An old-company-fallback item skips the fuzzy dedupe too:
+        # its same-job status was already decided strictly by
+        # _is_same_job at the screen, and _is_duplicate's role-token
+        # overlap would read a different role at the same company as
+        # a copy of the applied one (Wu, Dec 16, 2026).
+        dup, existing_id = (False, None) if screen or \
+            old_company_fallback else \
             _is_duplicate(raw, log_state, raw_log,
                           ids_map=prior_ids_map)
         restock_of = None
@@ -1020,6 +1093,11 @@ def record(form: dict, log_path: Path = LOG_PATH,
         # (a) STOCKED — identity + source, the segment the parser
         # takes the item's name from. Always written.
         extra = ""
+        if old_company_fallback:
+            extra += (" — OLD-COMPANY FALLBACK (new companies "
+                      "exhausted for the window; a different job at "
+                      "an already-applied company, verified not the "
+                      "same job in code — Wu, Dec 16, 2026)")
         if restock_of is not None and restock_kind == "revelio_recheck":
             extra += (f" — RE-STOCK of #{restock_of} (previously "
                       f"dropped only because the company was not "
@@ -1244,6 +1322,7 @@ def record(form: dict, log_path: Path = LOG_PATH,
                      "role": item["role"], "source": raw["source"],
                      "gate": verdict, "pay_ok": pay_ok,
                      "state": state_out, "restock_of": restock_of,
+                     "old_company_fallback": old_company_fallback,
                      "understood": understood,
                      "landed_as": landed_as,
                      "verified": not problems}
@@ -1279,6 +1358,7 @@ def record(form: dict, log_path: Path = LOG_PATH,
                         "source": pay.get("source")},
                 "resume_file": raw.get("resume_file"),
                 "disposition": state_out, "restock_of": restock_of,
+                "old_company_fallback": old_company_fallback,
                 "stocked_at": events_mod.now_iso(),
             })
 

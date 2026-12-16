@@ -827,9 +827,29 @@ class Spine:
                            "ok": src_open,
                            "detail": f"{src} {counts.get(src, 0)}/{tgt}"
                                      f"{flex_note}"})
+            # COMPANY SLOT (diversification: 1 per company per
+            # window) — with the OLD-COMPANY FALLBACK (Wu, Dec 16,
+            # 2026): an item stock.py stocked under the fallback
+            # (new companies exhausted; a different job at an
+            # already-applied company, same-job verified in code)
+            # is servable even when this window's slot for its
+            # company is already used. Every other item still needs
+            # the slot free, exactly as before.
+            _slot_free = state_mod.normalize_company(it.company) \
+                not in slots
+            _slot_detail = it.company
+            if not _slot_free:
+                _rec = self._stocked_items().get(it.id) or {}
+                if _rec.get("old_company_fallback"):
+                    _slot_free = True
+                    _slot_detail = (
+                        f"{it.company} — window slot already used, "
+                        f"but this item was stocked under the "
+                        f"OLD-COMPANY FALLBACK (different job, new "
+                        f"companies exhausted — Wu, Dec 16, 2026)")
             checks.append({"check": "company_slot_free",
-                           "ok": state_mod.normalize_company(it.company) not in slots,
-                           "detail": it.company})
+                           "ok": _slot_free,
+                           "detail": _slot_detail})
             resume_path = (self.resumes_dir / it.resume_file) if it.resume_file else None
             checks.append({"check": "tailored_resume_on_disk",
                            "ok": bool(resume_path and resume_path.exists()),

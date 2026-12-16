@@ -118,6 +118,24 @@ screening:
   # recruiter-requested one-off, marked "wu_directed": true on
   # the stock form. The blacklist has NO exemption.
   duplicate_company_exemption: wu_directed
+  # OLD-COMPANY FALLBACK (Wu, Dec 16, 2026 — "now for the daily
+  # application, if you exhausted new company, keep applying for
+  # old company. just make sure it's not the same job"): the
+  # duplication drop above applies ONLY while new-company supply
+  # remains for the window. When discovery has run out of new
+  # companies, the stock form carries "new_companies_exhausted":
+  # true and stock.py admits a posting at an already-applied
+  # company IF code verifies it is NOT the same job (posting/ATS
+  # id, expanded role title, LinkedIn job id, exact URL —
+  # posting_identity's strict standard, no fuzzy overlap). A same
+  # job is still dropped, absolute and unchanged; the admitted
+  # item runs the full gate/pay/role pipeline, is marked
+  # old_company_fallback in the stocked record, and pipeline.py
+  # serves it even when the company's window slot is used.
+  # Blacklist, gate, pay and role filters are untouched.
+  old_company_fallback:
+    enabled: true
+    form_flag: new_companies_exhausted
 
 diversification:
   max_per_company_per_window: 1    # combined queue, both sources
