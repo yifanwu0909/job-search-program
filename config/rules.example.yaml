@@ -133,9 +133,20 @@ screening:
   # old_company_fallback in the stocked record, and pipeline.py
   # serves it even when the company's window slot is used.
   # Blacklist, gate, pay and role filters are untouched.
+  # BENCH-EMPTY TRIGGER (Wu, Dec 17, 2026 — "When the stock is
+  # empty stock it with old company but new jobs"): with
+  # bench_empty_trigger on, the fallback ALSO fires automatically
+  # whenever the window's bench is empty at an item's screen time
+  # — no form flag and no worker verdict needed (the bench check
+  # fails closed: a state error counts as non-empty). The trigger
+  # that fired is recorded as fallback_trigger (bench_empty |
+  # form_flag). PRIORITY (Wu, Dec 17, 2026 — "always prioritize
+  # new company, new job"): pipeline.py serves every new-company
+  # item before any fallback item.
   old_company_fallback:
     enabled: true
     form_flag: new_companies_exhausted
+    bench_empty_trigger: true
 
 diversification:
   max_per_company_per_window: 1    # combined queue, both sources

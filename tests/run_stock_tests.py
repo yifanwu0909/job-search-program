@@ -653,6 +653,68 @@ def main() -> int:
               and rec.get("state") == "skipped_duplicate",
               str(out))
 
+        # BENCH-EMPTY TRIGGER (Wu, Dec 17, 2026 — "When the stock
+        # is empty stock it with old company but new jobs"): on a
+        # FRESH fixture log (only #100 submitted, bench empty) a
+        # different job at the applied company stocks with NO
+        # exhaustion flag, the trigger is recorded as bench_empty,
+        # the same job still drops, and once a fallback item sits
+        # on the bench the trigger stops firing. (The shared
+        # fixture above keeps a non-empty bench throughout, which
+        # is why m3d's no-flag drop still holds there.) New-company
+        # serving priority over fallback items is covered in
+        # run_tests.py.
+        log2 = Path(td) / "log2.md"
+        log2.write_text(FIXTURE, encoding="utf-8")
+        out = stock.record({"items": [
+            item("Fixture Corp", "Data Engineer",
+                 url="https://example.com/fixture-data-eng-be")]},
+            log_path=log2)
+        rec = out["recorded"][0] if out["recorded"] else {}
+        log2_text = log2.read_text(encoding="utf-8")
+        sfile2 = Path(td) / "log2.stocked.json"
+        sdata2 = json.loads(sfile2.read_text(encoding="utf-8")) \
+            if sfile2.exists() else {}
+        srec2 = sdata2.get(str(rec.get("id"))) or {}
+        check("m3e bench-empty trigger: different job at an "
+              "applied company stocks with NO exhaustion flag when "
+              "the bench is empty; trigger recorded as bench_empty "
+              "in the entry, the stocked payload, and the log line",
+              rec.get("state") == "bench"
+              and rec.get("verified") is True
+              and rec.get("old_company_fallback") is True
+              and rec.get("fallback_trigger") == "bench_empty"
+              and srec2.get("old_company_fallback") is True
+              and srec2.get("fallback_trigger") == "bench_empty"
+              and "OLD-COMPANY FALLBACK (bench empty" in log2_text,
+              str(out))
+
+        out = stock.record({"items": [
+            item("Fixture Corp", "Product Analyst",
+                 url="https://example.com/fixture-analyst-be")]},
+            log_path=log2)
+        rec = out["recorded"][0] if out["recorded"] else {}
+        check("m3f bench no longer empty: the next different job "
+              "at the applied company drops as a duplicate again "
+              "(the fallback fills an EMPTY stock only)",
+              rec.get("gate") == "DROPPED_DUPLICATE_COMPANY"
+              and rec.get("state") == "skipped_duplicate",
+              str(out))
+
+        log3 = Path(td) / "log3.md"
+        log3.write_text(FIXTURE, encoding="utf-8")
+        out = stock.record({"items": [
+            item("Fixture Corp", "Data Scientist",
+                 url="https://example.com/fixture-ds-repost-be")]},
+            log_path=log3)
+        rec = out["recorded"][0] if out["recorded"] else {}
+        check("m3g bench-empty trigger: the SAME job at an applied "
+              "company still drops with no flag (same-job dedupe "
+              "stays absolute under the bench-empty trigger too)",
+              rec.get("gate") == "DROPPED_DUPLICATE_COMPANY"
+              and rec.get("state") == "skipped_duplicate",
+              str(out))
+
         # Screen forms: no gate counts, no pay research — the
         # program records the screen drop itself (the alert lane
         # has no pay data at list stage).

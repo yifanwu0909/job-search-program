@@ -354,11 +354,19 @@ all-time applied record is dropped before the gate; the only
 exemption is a the user-directed or recruiter-requested one-off, marked
 with a top-level "wu_directed": true on the item (the blacklist
 has NO exemption); plus the OLD-COMPANY FALLBACK (Wu, Dec 16,
-2026): when discovery has run out of NEW companies for the
-window, mark the item "new_companies_exhausted": true and a
-DIFFERENT job at an already-applied company is admitted — code
-verifies it is not the same job (posting/ATS id, role title,
-LinkedIn job id, URL), and a same job still drops; (3) the
+2026; extended Dec 17, 2026): a DIFFERENT job at an
+already-applied company is admitted when EITHER trigger fires —
+(a) the form marks the item "new_companies_exhausted": true
+(discovery has run out of NEW companies for the window), or
+(b) the window's BENCH IS EMPTY at stocking time, which is
+automatic and needs no worker verdict — so hand old-company
+finds to stock.py too, never discard them yourself. Code
+verifies the posting is not the same job (posting/ATS id, role
+title, LinkedIn job id, URL), and a same job still drops.
+PRIORITY (Wu, Dec 17, 2026): new company + new job always comes
+first — fallback items only fill an otherwise empty stock, and
+the pipeline serves every new-company item before any fallback
+item; (3) the
 Revelio gate (LinkedIn fallback when
 the company is not on Revelio). record() runs screens 1 and 2
 itself on every form. A fresh list candidate can also be handed
@@ -956,33 +964,62 @@ def record(form: dict, log_path: Path = LOG_PATH,
         _norm_company = state_mod.normalize_company(raw["company"])
         screen = None
         old_company_fallback = False
+        fallback_trigger = None
         if _norm_company in blocked_set:
             screen = "blocked"
         elif not raw.get("wu_directed") and \
                 _norm_company in applied_companies:
             # OLD-COMPANY FALLBACK (Wu, Dec 16, 2026 — "if you
             # exhausted new company, keep applying for old company.
-            # just make sure it's not the same job"): the duplication
-            # screen drops a repeat company ONLY while new-company
-            # supply remains. When the worker's discovery for the
-            # window has run out of new companies — the form carries
-            # "new_companies_exhausted": true, the same form-flag
-            # pattern as the wu_directed exemption — code itself
-            # verifies the one hard condition: this posting is NOT
-            # the same job as anything on record (_is_same_job:
-            # posting/ATS id, expanded role title, LinkedIn job id,
-            # or exact URL). A same job is still dropped here,
-            # absolute and unchanged; a genuinely different job
-            # proceeds through the FULL pipeline below (Revelio gate,
-            # pay, role vetting — nothing else is waived, and a
-            # screen_only form never qualifies: it errors as a
-            # passed screen, i.e. vet fully first). The blacklist
-            # above has no fallback either.
+            # just make sure it's not the same job"; extended
+            # Dec 17, 2026 — "When the stock is empty stock it with
+            # old company but new jobs"): the duplication screen
+            # drops a repeat company ONLY while new-company supply
+            # remains. The fallback fires on EITHER trigger:
+            # (a) FORM FLAG — the worker's discovery for the window
+            # has run out of new companies and the form carries
+            # "new_companies_exhausted": true (the config's
+            # form_flag key), the same form-flag pattern as the
+            # wu_directed exemption; or (b) BENCH EMPTY — the
+            # window's bench is empty at this item's screen time
+            # (window_status()["bench"], the program's own state),
+            # which is automatic: no worker verdict is needed.
+            # The bench check fails CLOSED: if window_status()
+            # raises, the bench counts as non-empty and no fallback
+            # fires. On either trigger code itself verifies the one
+            # hard condition: this posting is NOT the same job as
+            # anything on record (_is_same_job: posting/ATS id,
+            # expanded role title, LinkedIn job id, or exact URL).
+            # A same job is still dropped here, absolute and
+            # unchanged; a genuinely different job proceeds through
+            # the FULL pipeline below (Revelio gate, pay, role
+            # vetting — nothing else is waived, and a screen_only
+            # form never qualifies: it errors as a passed screen,
+            # i.e. vet fully first). The blacklist above has no
+            # fallback either. PRIORITY (Wu, Dec 17, 2026 —
+            # "always prioritize new company, new job"): fallback
+            # items fill an otherwise empty stock only, and
+            # pipeline.py serves every new-company item before any
+            # fallback item.
+            _flag_key = ocf_cfg.get("form_flag") or \
+                "new_companies_exhausted"
+            _flag_hit = raw.get(_flag_key) is True
+            _bench_hit = False
             if ocf_cfg.get("enabled") is True and \
-                    raw.get("new_companies_exhausted") is True and \
+                    ocf_cfg.get("bench_empty_trigger") is True and \
+                    not _flag_hit:
+                try:
+                    _bench_hit = not (
+                        log_state.window_status().get("bench") or [])
+                except Exception:
+                    _bench_hit = False
+            if ocf_cfg.get("enabled") is True and \
+                    (_flag_hit or _bench_hit) and \
                     not _is_same_job(raw, log_state, raw_log,
                                      ids_map=prior_ids_map):
                 old_company_fallback = True
+                fallback_trigger = "form_flag" if _flag_hit \
+                    else "bench_empty"
             else:
                 screen = "duplicate"
         if (raw.get("gate") or {}).get("screen_only") is True \
@@ -1093,7 +1130,13 @@ def record(form: dict, log_path: Path = LOG_PATH,
         # (a) STOCKED — identity + source, the segment the parser
         # takes the item's name from. Always written.
         extra = ""
-        if old_company_fallback:
+        if old_company_fallback and fallback_trigger == "bench_empty":
+            extra += (" — OLD-COMPANY FALLBACK (bench empty — the "
+                      "stock was filled with a different job at an "
+                      "already-applied company, verified not the "
+                      "same job in code; new-company jobs always "
+                      "serve first — Wu, Dec 17, 2026)")
+        elif old_company_fallback:
             extra += (" — OLD-COMPANY FALLBACK (new companies "
                       "exhausted for the window; a different job at "
                       "an already-applied company, verified not the "
@@ -1323,6 +1366,7 @@ def record(form: dict, log_path: Path = LOG_PATH,
                      "gate": verdict, "pay_ok": pay_ok,
                      "state": state_out, "restock_of": restock_of,
                      "old_company_fallback": old_company_fallback,
+                     "fallback_trigger": fallback_trigger,
                      "understood": understood,
                      "landed_as": landed_as,
                      "verified": not problems}
@@ -1359,6 +1403,7 @@ def record(form: dict, log_path: Path = LOG_PATH,
                 "resume_file": raw.get("resume_file"),
                 "disposition": state_out, "restock_of": restock_of,
                 "old_company_fallback": old_company_fallback,
+                "fallback_trigger": fallback_trigger,
                 "stocked_at": events_mod.now_iso(),
             })
 

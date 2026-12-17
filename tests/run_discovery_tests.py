@@ -254,11 +254,21 @@ def main() -> int:
          "url": "https://job-boards.greenhouse.io/fixturecorp/jobs/1",
          "gate": {"screen_only": True}}]}, log_path=log)
     rec = out["recorded"][0] if out["recorded"] else {}
-    check("d1 CAREEROPS candidate at an already-applied company is "
-          "dropped by the DUPLICATE screen",
-          rec.get("gate") == "DROPPED_DUPLICATE_COMPANY"
-          and rec.get("state") == "skipped_duplicate"
-          and rec.get("verified") is True, str(out))
+    # BENCH-EMPTY FALLBACK (Wu, Dec 17, 2026 — "When the stock is
+    # empty stock it with old company but new jobs"): this
+    # fixture's bench is EMPTY (only #100, submitted), so the
+    # bench-empty trigger admits this different job past the
+    # duplication screen — and a screen form is then refused
+    # exactly as under the Dec 16 form-flag path: it passed the
+    # screens, so vet it fully and stock the full form. The
+    # duplicate DROP for a CAREEROPS screen form is proven in
+    # d1b below, once the bench is non-empty.
+    check("d1 CAREEROPS candidate at an already-applied company "
+          "passes the DUPLICATE screen via the bench-empty "
+          "fallback (bench empty) — screen form refused, vet fully",
+          not out["recorded"]
+          and any("passed the blacklist and duplication screens"
+                  in e["error"] for e in out["errors"]), str(out))
 
     def full_item(company, role, source, url):
         return {"company": company, "role": role, "source": source,
@@ -276,6 +286,23 @@ def main() -> int:
     check("d2 setup: the original Jobright find stocks",
           bool(out["recorded"])
           and out["recorded"][0]["state"] == "bench", str(out))
+
+    # With Crossplat Co now ON the bench, the bench-empty trigger
+    # no longer fires, so the same CAREEROPS screen form at the
+    # already-applied company records the DUPLICATE drop again
+    # (the Nov 16, 2026 duplicate-verification proof, preserved).
+    out = stock.record({"items": [
+        {"company": "Fixture Corp", "role": "Senior Data Scientist",
+         "source": "CAREEROPS",
+         "url": "https://job-boards.greenhouse.io/fixturecorp/jobs/1",
+         "gate": {"screen_only": True}}]}, log_path=log)
+    rec = out["recorded"][0] if out["recorded"] else {}
+    check("d1b CAREEROPS candidate at an already-applied company "
+          "is dropped by the DUPLICATE screen once the bench is "
+          "non-empty (no flag, bench-empty trigger off)",
+          rec.get("gate") == "DROPPED_DUPLICATE_COMPANY"
+          and rec.get("state") == "skipped_duplicate"
+          and rec.get("verified") is True, str(out))
     out = stock.record({"items": [
         full_item("Crossplat Co", "Machine Learning Engineer",
                   "CAREEROPS",

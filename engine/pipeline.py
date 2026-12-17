@@ -740,6 +740,22 @@ class Spine:
         # _ds_priority_order) — diversification groups above still
         # govern, non-DS items keep their positions.
         bench = self._ds_priority_order(bench)
+        # OLD-COMPANY FALLBACK SERVES LAST (Wu, Dec 17, 2026 —
+        # "always prioritize new company, new job"): stable
+        # partition of the bench — every non-fallback item keeps
+        # its existing relative order and is served before any
+        # fallback-marked item (per the stocked-items data, which
+        # carries old_company_fallback from stock.py); fallback
+        # items keep their relative order among themselves and
+        # remain servable, including the company-slot exemption
+        # in the checks below.
+        _stocked_recs = self._stocked_items()
+        bench = ([it for it in bench
+                  if not (_stocked_recs.get(it.id) or {})
+                  .get("old_company_fallback")]
+                 + [it for it in bench
+                    if (_stocked_recs.get(it.id) or {})
+                    .get("old_company_fallback")])
         # Pacing, enforced in code (audit fix, Nov 4, 2026): portal lane —
         # same host ≥30 min apart, ≤10 per host per window; LinkedIn lane —
         # Easy Apply ≥45 min apart, ≤2 per hour. Lane separation: the
@@ -829,12 +845,12 @@ class Spine:
                                      f"{flex_note}"})
             # COMPANY SLOT (diversification: 1 per company per
             # window) — with the OLD-COMPANY FALLBACK (Wu, Dec 16,
-            # 2026): an item stock.py stocked under the fallback
-            # (new companies exhausted; a different job at an
-            # already-applied company, same-job verified in code)
-            # is servable even when this window's slot for its
-            # company is already used. Every other item still needs
-            # the slot free, exactly as before.
+            # 2026; bench-empty trigger added Dec 17, 2026): an
+            # item stock.py stocked under the fallback (a different
+            # job at an already-applied company, same-job verified
+            # in code) is servable even when this window's slot
+            # for its company is already used. Every other item
+            # still needs the slot free, exactly as before.
             _slot_free = state_mod.normalize_company(it.company) \
                 not in slots
             _slot_detail = it.company

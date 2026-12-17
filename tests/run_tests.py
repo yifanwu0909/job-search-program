@@ -1188,6 +1188,70 @@ def main() -> int:
               str({k: (_res.get("discovery") or {}).get(k) for k in
                    ("jobright_date_filter", "indeed_job_type_filter")}))
 
+    # --- Old-company fallback: bench-empty trigger + new-company
+    # priority (Wu, Dec 17, 2026 — "When the stock is empty stock
+    # it with old company but new jobs" / "always prioritize new
+    # company, new job"): stock the fallback item FIRST (bench
+    # empty, no exhaustion flag on the form), then a new-company
+    # item. The new-company stock must succeed while a fallback
+    # item sits on the bench, and next_order must serve the
+    # new-company item before the fallback item. Neither item has
+    # a resume on disk, so both land in next_order's skipped list
+    # in serving order, which is what the last assertion reads.
+    with _tf2.TemporaryDirectory() as _td4:
+        _blog = Path(_td4) / "bench.md"
+        _blog.write_text(
+            "## 2026-11-05 — LinkedIn Recommended applications "
+            "batch — 2026-11-05\n\n"
+            "- [3:00 PM CST, Mon Oct 26, 2026] STOCKED #100 — "
+            "Fixture Corp — Data Scientist — source LINKEDIN\n"
+            "- [3:05 PM CST, Mon Oct 26, 2026] SUBMITTED "
+            "(page-confirmed) — #100 Fixture Corp, Data Scientist "
+            "(Fixture careers). Confirmation: portal page. "
+            "SOURCE TAG: LINKEDIN. (Recorded by spine program.)\n",
+            encoding="utf-8")
+        _gate = {"total": 3000, "india": 100, "source": "Revelio Labs"}
+        _pay = {"figure": 250000, "basis": "city",
+                "city": "Chicago, IL", "source": "bestplaces"}
+        _ob = stock_mod.record({"items": [
+            {"company": "Fixture Corp", "role": "Data Engineer",
+             "source": "JOBRIGHT",
+             "url": "https://example.com/fixture-data-eng-pipe",
+             "gate": dict(_gate), "pay": dict(_pay)},
+        ]}, log_path=_blog)
+        _fb = _ob["recorded"][0] if _ob["recorded"] else {}
+        check("fallback priority: bench-empty stock of a different "
+              "job at an applied company fires with no flag",
+              _fb.get("state") == "bench"
+              and _fb.get("old_company_fallback") is True
+              and _fb.get("fallback_trigger") == "bench_empty",
+              str(_ob))
+        _fb_id = _fb.get("id")
+        _on = stock_mod.record({"items": [
+            {"company": "Newlane Co", "role": "Data Scientist",
+             "source": "JOBRIGHT",
+             "url": "https://example.com/newlane-ds",
+             "gate": dict(_gate), "pay": dict(_pay)},
+        ]}, log_path=_blog)
+        _nw = _on["recorded"][0] if _on["recorded"] else {}
+        check("fallback priority: a new-company item stocks "
+              "normally while a fallback item sits on the bench "
+              "(never blocked or displaced by it)",
+              _nw.get("state") == "bench"
+              and _nw.get("verified") is True
+              and not _nw.get("old_company_fallback"), str(_on))
+        _nw_id = _nw.get("id")
+        _bsp = Spine(log_path=str(_blog))
+        _bres = _bsp.next_order("2026-11-05",
+                                now=_dt(2026, 11, 5, 12, 0,
+                                        tzinfo=state_mod.CT))
+        _order = [s["item_id"] for s in _bres.get("skipped") or []]
+        check("fallback priority: next_order serves the "
+              "new-company item before the fallback item",
+              _nw_id in _order and _fb_id in _order
+              and _order.index(_nw_id) < _order.index(_fb_id),
+              str(_order))
+
     # --- Company-name parse (audit fix, Nov 5, 2026): a company name
     # that starts lowercase (e.g. "fal") must parse — the old [A-Z]
     # start class left #252 with an empty company, which breaks its
