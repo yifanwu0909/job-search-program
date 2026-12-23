@@ -75,10 +75,12 @@ fully understand what the other handed off):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import sys
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -95,6 +97,57 @@ import gate_fallback as gate_fallback_mod  # noqa: E402
 import log_writer  # noqa: E402
 import posting_identity as posting_identity_mod  # noqa: E402
 import state as state_mod  # noqa: E402
+
+try:
+    import fcntl
+except ImportError:  # non-POSIX fallback: no cross-process lock
+    fcntl = None  # type: ignore
+
+_stock_lock_local = threading.local()
+
+
+@contextlib.contextmanager
+def _stock_serialized(log_path):
+    """Serialize record() across processes (Dec 22, 2026).
+
+    Batch workers run in parallel trios and each stocking is its own
+    stock.py process: record() reads the log, computes the next item
+    id from that snapshot, and appends its entries. Without a lock,
+    two processes whose snapshots overlap assign the SAME id to two
+    different companies (the parallel-collision half of the Dec 2026
+    bench bug — the other half was state.py's width-bounded ITEM_RE).
+    An flock on a lock file beside the log makes the
+    read-assign-append sequence atomic; a same-process re-entrant
+    call (guarded by the thread-local depth) never self-deadlocks.
+    Test logs get their own lock file beside the copy, exactly like
+    their derived events/stocked files."""
+    depth = getattr(_stock_lock_local, "depth", 0)
+    if depth:
+        _stock_lock_local.depth = depth + 1
+        try:
+            yield
+        finally:
+            _stock_lock_local.depth = depth
+        return
+    if fcntl is None:
+        yield
+        return
+    lock_path = Path(str(log_path) + ".stock-lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _stock_lock_local.depth = 1
+        try:
+            yield
+        finally:
+            _stock_lock_local.depth = 0
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
 
 LOG_PATH = GOAL / "hidden_files" / "outreach-log.md"
 RULES_PATH = BASE / "config" / "rules.yaml"
@@ -811,6 +864,20 @@ def record(form: dict, log_path: Path = LOG_PATH,
            events_path: Path | None = None,
            stocked_path: Path | None = None,
            fallback_state_path: Path | None = None) -> dict:
+    """Public entry: the whole read-assign-append sequence runs under
+    the per-log flock (see _stock_serialized) so parallel workers can
+    never be assigned the same item id from overlapping snapshots."""
+    with _stock_serialized(Path(log_path)):
+        return _record_impl(form, log_path=log_path,
+                            events_path=events_path,
+                            stocked_path=stocked_path,
+                            fallback_state_path=fallback_state_path)
+
+
+def _record_impl(form: dict, log_path: Path = LOG_PATH,
+                 events_path: Path | None = None,
+                 stocked_path: Path | None = None,
+                 fallback_state_path: Path | None = None) -> dict:
     items = form.get("items")
     if not isinstance(items, list) or not items:
         raise ValueError("form needs a non-empty 'items' list")
@@ -837,14 +904,20 @@ def record(form: dict, log_path: Path = LOG_PATH,
     log_state = state_mod.parse_log(str(log_path))
     raw_log = log_path.read_text(encoding="utf-8") \
         if log_path.exists() else ""
-    next_id = (max(log_state.items) + 1) if log_state.items else 1
-    # NUMBERING (Nov 15, 2026 fix): prose mentions mint shells for
-    # numbers ahead of the stocking frontier, and the Nov 14–15
-    # ITEM_RE collision era left #1009–#1015 carrying other
-    # companies' drop records. A new stock must take the first
-    # number that carries NO identity and NO events, or it lands
+    # NUMBERING FRONTIER (Nov 15, 2026 fix; Dec 22, 2026 hardening):
+    # the frontier is the highest id that carries an IDENTITY or
+    # EVENTS — never bare max(items). Prose mentions mint shells for
+    # numbers ahead of the stocking frontier (a "Requisition #107977"
+    # mention mints a shell item with no company and no events), and
+    # taking max() over shells would jump the numbering past them;
+    # conversely a new stock must take the first number past the
+    # frontier that carries NO identity and NO events, or it lands
     # inside an existing item and read-back verifies as that
-    # company instead of its own.
+    # company instead of its own (the Nov 14–15 ITEM_RE collision
+    # era left #1009–#1015 carrying other companies' drop records).
+    _real_ids = [iid for iid, it in log_state.items.items()
+                 if it.company or it.events]
+    next_id = (max(_real_ids) + 1) if _real_ids else 1
     while next_id in log_state.items and (
             log_state.items[next_id].company
             or log_state.items[next_id].events):

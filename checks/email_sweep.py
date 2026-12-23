@@ -225,7 +225,7 @@ def _tokens(text: str) -> set[str]:
 _WATCH_BULLET_RE = re.compile(
     r"^  - (?P<company>.+?) — (?P<role>.+?) — submitted "
     r"(?P<date>[A-Z][a-z]+ \d{1,2}, \d{4})")
-_BULLET_ID_RE = re.compile(r"#(\d{2,3})\b")
+_BULLET_ID_RE = re.compile(r"#(\d+)\b")  # unbounded, same Dec 22, 2026 fix as state.ITEM_RE
 
 
 def parse_watch_bullets(state_text: str) -> list[WatchEntry]:

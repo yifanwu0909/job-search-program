@@ -843,6 +843,57 @@ def main() -> int:
               and "Greater Delhi Area = 200 of 1,000 (20.0%)"
               in log_text, str(out))
 
+        # FIVE-DIGIT FRONTIER + COMMA ROLES (Dec 22, 2026 bench-bug
+        # regression): ids crossed #10000 on Dec 5, 2026 and the
+        # parser's width-bounded ITEM_RE ({2,4}) stopped mining them
+        # — stocks landed unverified, ids were re-assigned, and the
+        # bench stayed empty. Seed a log whose frontier is a real
+        # #10000 item: the next stock must take #10001, verify on
+        # re-parse, persist its stocked-data record, and sit on the
+        # bench; a role containing a comma must land whole.
+        with tempfile.TemporaryDirectory() as td2:
+            log2 = Path(td2) / "log2.md"
+            log2.write_text(
+                "# Outreach log (five-digit fixture)\n\n"
+                "## 2026-12-22 — LinkedIn Recommended applications "
+                "batch — 2026-12-22\n\n"
+                "- [5:00 AM CST, Tue Dec 22, 2026] STOCKED — #10000 "
+                "Frontier Co, Data Scientist — apply: "
+                "https://example.com/frontier. SOURCE TAG: JOBRIGHT. "
+                "(Recorded by stock program.)\n"
+                "- [5:05 AM CST, Tue Dec 22, 2026] SUBMITTED "
+                "(page-confirmed) — #10000 Frontier Co, Data "
+                "Scientist (Example careers). Confirmation: portal "
+                "page. SOURCE TAG: JOBRIGHT. (Recorded by spine "
+                "program.)\n", encoding="utf-8")
+            out = stock.record({"items": [
+                item("Fiveco", "Senior Research Data Scientist, "
+                               "Search Ads Agentic",
+                     source="JOBRIGHT",
+                     resume_file="fiveco-senior-research.pdf",
+                     resume_verified=True)]}, log_path=log2)
+            rec = out["recorded"][0] if out["recorded"] else {}
+            st2 = state_mod.parse_log(str(log2))
+            it2 = st2.items.get(rec.get("id") or -1)
+            stocked_data = {}
+            _ev2, stocked2 = stock.data_paths(log2)
+            if stocked2.exists():
+                stocked_data = json.loads(
+                    stocked2.read_text(encoding="utf-8"))
+            check("n1 five-digit frontier: stock after #10000 takes "
+                  "a fresh id, verifies, persists data, benches",
+                  rec.get("id") == 10001
+                  and rec.get("verified") is True
+                  and rec.get("state") == "bench"
+                  and it2 is not None
+                  and it2.company == "Fiveco"
+                  and it2.role == ("Senior Research Data "
+                                   "Scientist, Search Ads Agentic")
+                  and it2.state == "stocked"
+                  and stocked_data.get("10001", {}).get(
+                      "company") == "Fiveco",
+                  str(out))
+
     if FAILS:
         print(f"\n{len(FAILS)} FAILURE(S): {FAILS}")
         return 1

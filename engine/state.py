@@ -115,7 +115,7 @@ BLOCK_RE = re.compile(r"^- (?P<body>(FINAL ACCOUNTING|BATCH CLOSED).*)")
 SECTION_RE = re.compile(
     r"^## (\d{4})-(\d{2})-(\d{2}) — LinkedIn Recommended applications batch — "
     r"(\d{4})-(\d{2})-(\d{2})")
-ITEM_RE = re.compile(r"#(\d{2,4})\b")  # 4-digit ids from #1000 on (Nov 15, 2026: the {2,3} bound silently stopped segment mining at #999, so every stock from #1009 on collided on one number and never surfaced on the bench)
+ITEM_RE = re.compile(r"#(\d+)\b")  # UNBOUNDED id width (Dec 22, 2026 fix): the {2,3} bound silently stopped segment mining at #999 (Nov 15, 2026 fix raised it to {2,4}), and the {2,4} bound did exactly the same thing at #10000 on Dec 5, 2026 — every stock from #10000 on was invisible to segments()/_first_item_id, so stock.py's re-parse found no landed item (all stocks "unverified", no stocked data persisted), its next_id frontier never advanced past a gate-less stock (the same id was re-assigned to the next company — #10717 alone carries Tesla, Apple and Google stocks), and window_status never saw a stocked event, so the bench stayed empty and spine.py next served nothing for weeks. An id regex must never carry a width bound again.
 
 
 @dataclass
@@ -460,6 +460,21 @@ COMPANY_ROLE_RE = re.compile(
 COMPANY_ROLE_DASH_RE = re.compile(
     r"^#\d+\s+(?P<company>[^\W\d_][\w.&/'’\- ]{0,44}?)\s+—\s+"
     r"(?P<role>[^,()]{2,64}?)(?:,| \(| —|$)")
+# STOCKED-FORMAT IDENTITY (Dec 22, 2026 fix): the generic patterns
+# above end a role at its first comma, but a role may itself contain
+# commas ("Senior Research Data Scientist, Search Ads Agentic",
+# "Machine Learning Engineer, Sensing") — every such stock landed
+# with a truncated role, stock.py's read-back compared it against
+# the form, and the stock reported UNVERIFIED (its stocked-data
+# record never persisted). stock.py's STOCKED segment has a fixed
+# shape — "#id Company, Role — <extras>. SOURCE TAG: …" — so the
+# stocked identity is parsed with this dedicated pattern, whose
+# role runs to the first " — " extra separator (or the SOURCE TAG
+# sentence), commas included. It applies only to STOCKED segments,
+# which are canonically an item's first identity-bearing entry.
+STOCKED_IDENTITY_RE = re.compile(
+    r"^#\d+\s+(?P<company>[^\W\d_][\w.&/'’\- ]{0,44}?),\s+"
+    r"(?P<role>[^()]{2,96}?)(?:\s+—\s+|\.\s+SOURCE TAG:|\s*$)")
 
 
 def normalize_company(name: str) -> str:
@@ -512,7 +527,7 @@ IDENTITY_HEADS = (
     "TAP SESSION", "CAPTCHA SESSION", "LIVE SESSION",
     "MAIN-CHAT LIVE SESSION", "AD-HOC TAP SESSION",
 )
-RANGE_RE = re.compile(r"#(\d{2,3})\s*[–—-]\s*#?(\d{2,3})")
+RANGE_RE = re.compile(r"#(\d+)\s*[–—-]\s*#?(\d+)")  # unbounded, same Dec 22, 2026 fix as ITEM_RE
 PDF_RE = re.compile(r"([\w][\w.\-]*\.pdf)")
 LINKEDIN_ID_RE = re.compile(r"LinkedIn(?: job)? (\d{10})|jobs/view/(\d{10})")
 SOURCE_TAG_RE = re.compile(r"SOURCE TAG: (LINKEDIN_ALERT|LINKEDIN|JOBRIGHT|INDEED|CAREEROPS)")
@@ -815,6 +830,33 @@ class LogState:
             for lm in LINKEDIN_ID_RE.finditer(seg):
                 if not it.linkedin_job_id:
                     it.linkedin_job_id = lm.group(1) or lm.group(2)
+            if head.startswith("STOCKED") and not it.company:
+                # STOCKED-format identity first (Dec 22, 2026): the
+                # dedicated pattern keeps a comma-containing role
+                # whole; the generic patterns below would truncate
+                # it at the first comma.
+                sm = STOCKED_IDENTITY_RE.search(seg)
+                if sm:
+                    _co = sm.group("company").strip()
+                    _ro = sm.group("role").strip()
+                    # Company legal-suffix shift, same rule as
+                    # _identity_from_match: "Smith, Inc., Data
+                    # Scientist" — the first role token is a suffix
+                    # belonging to the company, not the role.
+                    while True:
+                        _m2 = re.match(r"(?P<suffix>[^,()]{1,24}?)"
+                                       r",\s+(?P<rest>.+)$", _ro)
+                        if _m2 and _m2.group("suffix").strip() \
+                                .rstrip(".").lower() \
+                                in _COMPANY_SUFFIXES:
+                            _co = (f"{_co}, "
+                                   f"{_m2.group('suffix').strip()}")
+                            _ro = _m2.group("rest").strip()
+                        else:
+                            break
+                    it.company = _co
+                    it.role = _ro.split(". SOURCE TAG")[0] \
+                        .rstrip(". ").strip()
             cr = COMPANY_ROLE_RE.search(seg) or COMPANY_ROLE_DASH_RE.search(seg)
             if cr is not None and cr.re is COMPANY_ROLE_DASH_RE \
                     and cr.group("company").strip().upper() in (
