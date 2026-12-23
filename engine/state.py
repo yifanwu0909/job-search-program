@@ -481,6 +481,52 @@ def normalize_company(name: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", "", name.lower())).strip()
 
 
+# BLOCK ROOT ANNOTATION (Dec 23, 2026): a bullet in the Blocked
+# companies section may carry a "(block root: <name>)" annotation —
+# the canonical root of the blocked company's name. Company names
+# vary by job board ("MISUMI", "MISUMI USA", "MISUMI Americas" are
+# one company on three boards), and an exact-name blacklist leaks
+# every variant: Wu's Dec 23, 2026 "Block it" on MISUMI needed
+# three separate blocks in one night (MISUMI USA, then MISUMI
+# Americas, then bare MISUMI) because each new spelling missed the
+# standing blocks. The root closes that at the match, in code.
+BLOCK_ROOT_RE = re.compile(r"\(block root:\s*([^)]+)\)")
+
+
+def blocked_name_match(name: str, blocked_companies,
+                       blocked_roots=()) -> bool:
+    """True when `name` is covered by the blocked-companies list.
+
+    THE MATCHING RULE (Dec 23, 2026): a candidate company is blocked
+    when EITHER
+      (a) its normalized name (normalize_company) exactly equals a
+          blocked name — the standing rule, unchanged; OR
+      (b) some blocked entry carries a root R and the candidate's
+          normalized name STARTS WITH R as whole tokens: the
+          candidate's first len(R) whitespace-separated tokens
+          equal R's tokens exactly (a token-boundary prefix).
+    So root "misumi" blocks "misumi", "misumi usa", "misumi
+    americas" and "misumi group", but NOT "misumoto" (a single
+    token, "misumoto" != "misumi" — a root is never a substring
+    match inside a longer word) and NOT "the misumi company"
+    (the root must LEAD the name). A root is carved from the
+    blocked company's own leading name tokens (gate_intake
+    validates that), so a root can only widen a block across that
+    one company's own name variants, never across an unrelated
+    company that merely contains the string."""
+    norm = normalize_company(name or "")
+    if not norm:
+        return False
+    if norm in blocked_companies:
+        return True
+    tokens = norm.split(" ")
+    for root in blocked_roots or ():
+        rtoks = [t for t in (root or "").split(" ") if t]
+        if rtoks and tokens[:len(rtoks)] == rtoks:
+            return True
+    return False
+
+
 # Company legal suffixes: in "Smith, Inc., Data Scientist" the first
 # comma ends the company NAME's first fragment, not the company — the
 # suffix token that follows it belongs to the company, and the role
@@ -565,6 +611,7 @@ class LogState:
         self._parse_entries()
         self.blocked_total = self._blocked_total()
         self.blocked_companies = self._blocked_companies()
+        self.blocked_roots = self._blocked_roots()
 
     # ---------------------------------------------------------- structure
     def _parse_sections(self):
@@ -598,8 +645,10 @@ class LogState:
         ZONE list. That section is the ONE canonical blacklist
         (rules.yaml reads even its total from the log; there is no
         second copy). stock.py's blacklist screen — screen 1 of
-        the user's screening order (Nov 13, 2026) — matches against this
-        set. A bullet's name is its text up to the first " (" or
+        the user's screening order (Nov 13, 2026) — matches against
+        this set PLUS the block roots parsed alongside it
+        (_blocked_roots, Dec 23, 2026) via blocked_name_match.
+        A bullet's name is its text up to the first " (" or
         " — " annotation."""
         names = set()
         in_section = False
@@ -619,6 +668,42 @@ class LogState:
                 if text:
                     names.add(normalize_company(text))
         return names
+
+    def _blocked_roots(self):
+        """The block roots (normalize_company keys) carried by
+        "(block root: ...)" annotations on bullets in the Blocked
+        companies section — see BLOCK_ROOT_RE / blocked_name_match
+        (Dec 23, 2026). Parsed from the same section walk as
+        _blocked_companies; the annotation sits after the bullet's
+        " — " separator, so it never disturbs the name parse
+        above. A log with no annotations yields an empty set and
+        every standing exact-name block behaves exactly as
+        before."""
+        roots = set()
+        in_section = False
+        for raw in self.lines:
+            line = raw.rstrip("\n")
+            if line.startswith("#"):
+                if not in_section and "Blocked companies" in line:
+                    in_section = True
+                    continue
+                if in_section:
+                    break
+            if in_section and line.startswith("- "):
+                m = BLOCK_ROOT_RE.search(line)
+                if m:
+                    root = normalize_company(m.group(1))
+                    if root:
+                        roots.add(root)
+        return roots
+
+    def is_blocked(self, name: str) -> bool:
+        """The canonical blocked check — exact name OR block root
+        (blocked_name_match). Screens ask here, never at the raw
+        blocked_companies set, so a name variant of a blocked
+        company cannot slip an exact-match-only screen."""
+        return blocked_name_match(name, self.blocked_companies,
+                                  self.blocked_roots)
 
     def item(self, iid: int) -> Item:
         if iid not in self.items:

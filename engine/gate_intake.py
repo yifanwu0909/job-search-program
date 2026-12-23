@@ -98,7 +98,7 @@ _PACKET_FIELDS = {"company", "source", "total", "south_asia",
                   "south_asia_pct", "india", "india_pct", "as_of",
                   "page", "item_id", "revelio_not_found",
                   "locations", "location_counts",
-                  "south_asia_locations"}
+                  "south_asia_locations", "block_root"}
 
 # Country rows in LinkedIn's "Where they live" distribution are
 # the broadest South Asia rows: an "India" row already includes
@@ -162,6 +162,26 @@ login story.
                                             //   to; omit only when the
                                             //   company has exactly one
                                             //   plausible item in the log
+  "block_root": "misumi"                    // optional — used only when
+                                            //   the verdict BLOCKS: the
+                                            //   canonical root of the
+                                            //   company name — its
+                                            //   leading whole tokens,
+                                            //   e.g. "misumi" for
+                                            //   "MISUMI USA". The
+                                            //   blocked-companies
+                                            //   screen then also drops
+                                            //   NAME VARIANTS of the
+                                            //   company ("MISUMI",
+                                            //   "MISUMI Americas",
+                                            //   "MISUMI Group"): the
+                                            //   match is a
+                                            //   token-boundary prefix,
+                                            //   never a substring
+                                            //   match, and the root
+                                            //   must be carved from
+                                            //   the packet company's
+                                            //   own name
 }
 
 ONE fallback packet shape exists (the user, Nov 13, 2026): a company
@@ -553,11 +573,36 @@ def validate_packet(packet) -> tuple[dict | None, str | None]:
     item_id = packet.get("item_id")
     if item_id is not None and (not _is_int(item_id) or item_id <= 0):
         return None, f"item_id must be a positive int; got {item_id!r}"
+    block_root = packet.get("block_root")
+    if block_root is not None:
+        # BLOCK ROOT (Dec 23, 2026): the canonical root a BLOCKING
+        # verdict leaves in the Blocked companies section so the
+        # screen also catches the company's name variants (see
+        # state.blocked_name_match). It must be carved from THIS
+        # packet company's own name — its leading whole tokens,
+        # normalized — so a packet can never widen a block past
+        # the blocked company's own variants.
+        if not isinstance(block_root, str) or not block_root.strip():
+            return None, (f"block_root must be a non-empty string "
+                          f"(the blocked company's name root, e.g. "
+                          f"\"misumi\" for \"MISUMI USA\"); got "
+                          f"{block_root!r}")
+        block_root = state_mod.normalize_company(block_root)
+        ctoks = state_mod.normalize_company(company).split(" ")
+        rtoks = block_root.split(" ") if block_root else []
+        if not rtoks or ctoks[:len(rtoks)] != rtoks:
+            return None, (f"block_root {packet.get('block_root')!r} "
+                          f"must be the leading whole tokens of "
+                          f"the company name {company.strip()!r} — "
+                          f"a root is carved from the company's "
+                          f"own name so it can only widen the "
+                          f"block across that company's variants")
     clean = {"company": company.strip(), "source": source,
              "total": total, "india": count, "india_basis": basis,
              "region_count": count, "region_pct": float(pct),
              "as_of": as_of.strip(), "page": page.strip(),
              "item_id": item_id,
+             "block_root": block_root,
              "revelio_not_found":
                  packet.get("revelio_not_found") is True,
              "locations": locations or [],
@@ -702,7 +747,8 @@ def record_packet(packet, log_path: Path = LOG_PATH,
             log_path,
             [{"company": item.company, "source": clean["source"],
               "total": clean["total"], "india": india, "pct": pct,
-              "id": item.id}])
+              "id": item.id,
+              "block_root": clean.get("block_root")}])
     # THE HANDOFF CHECK (same contract as stock.py): re-parse and
     # prove the verdict landed on the item as the parser reads it.
     landed = state_mod.parse_log(str(log_path)).items.get(item.id)
@@ -722,6 +768,7 @@ def record_packet(packet, log_path: Path = LOG_PATH,
             "south_asia_count_basis":
                 clean.get("south_asia_count_basis") or "",
             "verdict": verdict, "block_company": block,
+            "block_root": clean.get("block_root"),
             "alert": verdict == "PASS_ALERT",
             "as_of": clean["as_of"], "page": clean["page"],
             "landed_gate": landed_gate, "log_line": line}

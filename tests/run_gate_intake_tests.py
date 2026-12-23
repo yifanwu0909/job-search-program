@@ -34,6 +34,13 @@ Coverage:
       is refused without item_id and records with it; a company
       with no item in the log is refused.
   (i) the format text states the packet fields + the contract.
+  (j) BLOCK ROOT (Dec 23, 2026): a blocking packet may carry
+      "block_root" — the block bullet lands with the root
+      annotation and the parser reads the root back; a root that
+      is not the company name's own leading tokens refuses the
+      packet whole; re-recording a standing un-annotated block
+      with a root annotates the standing bullet in place (no new
+      bullet, no total change).
 """
 from __future__ import annotations
 
@@ -366,6 +373,76 @@ def main() -> int:
                    "account.reveliolabs.com", "app.reveliolabs.com",
                    "no Revelio account and none is needed")),
               "")
+
+        # (j) BLOCK ROOT (Dec 23, 2026): a blocking packet may
+        # carry the company's canonical name root; the block then
+        # also covers the company's name variants at screen 1.
+        jfix = ("# Outreach log (test fixture)\n\n"
+                "### Blocked companies — THE DEAD-NO-GO ZONE "
+                "(test fixture)\n\n"
+                "- Blockedco\n\n"
+                "Blocked list total: 1 companies\n\n"
+                "## 2026-11-12 — LinkedIn Recommended applications "
+                "batch — 2026-11-12\n\n"
+                + _lines(200, "Variantco USA"))
+        log2 = Path(td) / "log2.md"
+        log2.write_text(jfix, encoding="utf-8")
+        out = gate_intake.record_packet(
+            revelio("Variantco USA", 2140, 1224, 57.2,
+                    block_root="variantco"), log_path=log2)
+        st = state_mod.parse_log(str(log2))
+        check("j1 blocking packet with a root: verdict + block, "
+              "bullet annotated, parser reads the root back",
+              out["verdict"] == "HARD_PASS_INDIA_BLOCK"
+              and out["block_company"] is True
+              and out["block_root"] == "variantco"
+              and "variantco usa" in st.blocked_companies
+              and "variantco" in st.blocked_roots
+              and "(block root: variantco)" in log2.read_text(
+                  encoding="utf-8"),
+              str(out))
+        before_j2 = log2.read_text(encoding="utf-8")
+        j2_refused = False
+        try:
+            gate_intake.record_packet(
+                revelio("Variantco USA", 2140, 1224, 57.2,
+                        block_root="otherco"), log_path=log2)
+        except ValueError:
+            j2_refused = True
+        check("j2 a root that is not the company's own leading "
+              "tokens refuses the packet whole",
+              j2_refused
+              and log2.read_text(encoding="utf-8") == before_j2)
+
+        # Backfill: the same block already stands WITHOUT the
+        # annotation — re-recording with a root annotates the
+        # standing bullet in place (no new bullet, total same).
+        jfix3 = jfix.replace(
+            "## 2026-11-12",
+            "Blocked by the India-majority gate — recorded by the "
+            "stock program (Dec 23, 2026):\n"
+            "- Variantco USA — blocked Dec 23, 2026 by the "
+            "India-majority gate (Revelio Labs: 2,140 total / "
+            "1,224 India (57.2%)) — item #200. (Recorded by stock "
+            "program.)\n\n"
+            "Blocked list total: 2 companies\n\n"
+            "## 2026-11-12")
+        log3 = Path(td) / "log3.md"
+        log3.write_text(jfix3, encoding="utf-8")
+        out = gate_intake.record_packet(
+            revelio("Variantco USA", 2140, 1224, 57.2,
+                    block_root="variantco"), log_path=log3)
+        text3 = log3.read_text(encoding="utf-8")
+        st3 = state_mod.parse_log(str(log3))
+        check("j3 backfill: standing bullet annotated in place — "
+              "no second bullet, total unchanged, root live",
+              out["block_company"] is True
+              and text3.count("- Variantco USA — blocked") == 1
+              and "(block root: variantco)" in text3
+              and st3.blocked_total == 2
+              and "variantco" in st3.blocked_roots,
+              text3[text3.find("Blocked companies"):
+                    text3.find("## 2026-11-12")])
 
     if FAILS:
         print(f"\n{len(FAILS)} FAILURE(S): {FAILS}")

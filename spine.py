@@ -789,7 +789,9 @@ def _print_pool(sp: Spine, day=None) -> dict:
 def cmd_invite_targets(sp: Spine, args) -> int:
     packet = json.loads(Path(args.packet).read_text(encoding="utf-8"))
     cfg = (sp.rules.get("invitations") or {}).get("hiring_contacts") or {}
-    blocked = state_mod.LogState(sp.log_path).blocked_companies
+    _log_state = state_mod.LogState(sp.log_path)
+    blocked = _log_state.blocked_companies
+    blocked_roots = _log_state.blocked_roots
     from datetime import datetime as _dt
     today = _dt.now(state_mod.CT).strftime("%Y-%m-%d")
     exclude = invitations_mod.exclude_map(sp.events_path, today)
@@ -808,7 +810,8 @@ def cmd_invite_targets(sp: Spine, args) -> int:
         out = outreach_targets_mod.validate_targets(
             packet, cfg, blocked, exclude=exclude,
             fallback_cfg=fallback_cfg,
-            pool_verdict=pool_now["verdict"])
+            pool_verdict=pool_now["verdict"],
+            blocked_roots=blocked_roots)
     except ValueError as e:
         print(str(e))
         return 2

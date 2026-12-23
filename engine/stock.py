@@ -411,7 +411,15 @@ SCREENING ORDER — IN CODE, NOT YOUR JUDGMENT (the user, Nov 13, 2026:
 "Blacklist. Company duplications and Revelio check" — every fresh
 posting is screened off the list, without opening it, in this
 order): (1) BLACKLIST — a company on the blocked list is dropped
-on sight, no exemption; (2) DUPLICATION — a company already in the
+on sight, no exemption; the match is the exact blocked name OR a
+blocked company's name ROOT (Dec 23, 2026): a blocked entry may
+carry a root (its leading name tokens), and any candidate whose
+name starts with that root as whole tokens — "MISUMI",
+"MISUMI USA", "MISUMI Americas" under root "misumi" — drops the
+same way (token-boundary prefix, never a substring match). When
+an item's gate verdict BLOCKS its company, the item may carry a
+top-level "block_root": "<root>" so the new block covers the
+company's variants from the start; (2) DUPLICATION — a company already in the
 all-time applied record is dropped before the gate; the only
 exemption is a the user-directed or recruiter-requested one-off, marked
 with a top-level "wu_directed": true on the item (the blacklist
@@ -795,6 +803,28 @@ def _is_same_job(raw: dict, log_state, raw_log: str,
     return False
 
 
+def _clean_block_root(root, company_norm: str) -> str | None:
+    """A usable block root for a blocked company, or None (Dec 23,
+    2026 — see state.blocked_name_match for the matching rule). The
+    root must be the company's OWN leading name tokens, normalized:
+    its token list must equal the first tokens of the company's
+    normalized name. Anything else (not a string, empty, or not a
+    token-prefix of the company name) is dropped, never fatal —
+    the block itself always lands; only the annotation is
+    conditional, so a malformed root can never widen a block
+    beyond the blocked company's own name variants."""
+    if not isinstance(root, str) or not root.strip():
+        return None
+    rnorm = state_mod.normalize_company(root)
+    if not rnorm:
+        return None
+    ctoks = company_norm.split(" ") if company_norm else []
+    rtoks = rnorm.split(" ")
+    if not rtoks or ctoks[:len(rtoks)] != rtoks:
+        return None
+    return rnorm
+
+
 def _append_blocked_to_log(log_path, details: list) -> list:
     """Append India-majority blocks to the log's Blocked companies
     section — BY CODE (the user, Nov 13, 2026: the code appends the
@@ -806,7 +836,19 @@ def _append_blocked_to_log(log_path, details: list) -> list:
     "Blocked list total" line when one is present), and that
     total line is bumped by the number actually added. Companies
     already in the section are skipped. Returns the names
-    actually added ([] when the log has no Blocked section)."""
+    actually added ([] when the log has no Blocked section).
+
+    BLOCK ROOTS (Dec 23, 2026): a detail may carry "block_root" —
+    the blocked company's canonical name root (see
+    state.blocked_name_match). A fresh bullet then ends with a
+    "(block root: ...)" annotation, and the screen drops the
+    company's name variants too. A detail for an ALREADY-covered
+    company (exact name, or matched by a standing root) adds no
+    bullet — but when it carries a root the section does not
+    carry yet and an exact-name bullet exists, that bullet is
+    annotated in place: the backfill path, so re-recording a
+    standing block with a root upgrades it (no new bullet, no
+    total change)."""
     p = Path(log_path)
     if not p.exists():
         return []
@@ -823,15 +865,61 @@ def _append_blocked_to_log(log_path, details: list) -> list:
         if lines[j].startswith("#"):
             end = j
             break
-    existing = state_mod.parse_log(str(p)).blocked_companies
-    fresh, seen = [], set(existing)
+    parsed = state_mod.parse_log(str(p))
+    existing = parsed.blocked_companies
+    seen = set(existing)
+    seen_roots = set(parsed.blocked_roots)
+    fresh, annotate = [], {}
     for d in details:
         norm = state_mod.normalize_company(d["company"])
-        if norm in seen:
+        root = _clean_block_root(d.get("block_root"), norm)
+        if state_mod.blocked_name_match(d["company"], seen,
+                                        seen_roots):
+            # Already covered — exact name or a standing root. The
+            # one gap left: this detail carries a root and a bullet
+            # exists to hold it — annotate that bullet in place
+            # (backfill; the application loop below skips a bullet
+            # that already carries an annotation, so this never
+            # doubles one), or set the root on a bullet this same
+            # call is about to add.
+            if root:
+                if norm in existing:
+                    annotate[norm] = root
+                    seen_roots.add(root)
+                elif root not in seen_roots:
+                    for f in fresh:
+                        if not f.get("_root") and \
+                                state_mod.normalize_company(
+                                    f["company"]) == norm:
+                            f["_root"] = root
+                            seen_roots.add(root)
+                            break
             continue
         seen.add(norm)
-        fresh.append(d)
+        if root:
+            seen_roots.add(root)
+        fresh.append({**d, "_root": root})
+    if annotate:
+        # In-place annotation of standing bullets (line count
+        # unchanged, so the section indices below stay valid).
+        # The bullet's name is parsed exactly as state.py parses
+        # it; the annotation rides at the end of the line, past
+        # the " — " separator the name parse stops at.
+        for j in range(start + 1, end):
+            if not lines[j].startswith("- "):
+                continue
+            text = lines[j][2:].strip()
+            text = re.split(r"\s+\(|\s+—\s+|\s+–\s+",
+                            text, maxsplit=1)[0]
+            bnorm = state_mod.normalize_company(
+                text.strip().rstrip("."))
+            if bnorm in annotate and \
+                    not state_mod.BLOCK_ROOT_RE.search(lines[j]):
+                lines[j] = (lines[j].rstrip("\n")
+                            + f" (block root: {annotate[bnorm]})")
     if not fresh:
+        if annotate:
+            p.write_text("\n".join(lines), encoding="utf-8")
         return []
     now = datetime.now(state_mod.CT)
     date_str = f"{now:%b} {now.day}, {now.year}"
@@ -842,7 +930,9 @@ def _append_blocked_to_log(log_path, details: list) -> list:
             f"- {d['company']} — blocked {date_str} by the "
             f"India-majority gate ({d['source']}: {d['total']:,} "
             f"total / {d['india']:,} India ({d['pct']:.1f}%)) — "
-            f"item #{d['id']}. {MARKER}")
+            f"item #{d['id']}. {MARKER}"
+            + (f" (block root: {d['_root']})" if d.get("_root")
+               else ""))
     total_idx = None
     for j in range(start + 1, end):
         if re.search(r"Blocked list total: \d+ companies",
@@ -936,6 +1026,7 @@ def _record_impl(form: dict, log_path: Path = LOG_PATH,
     # the all-time applied-company record — both are the program's
     # own records, read once for the whole batch.
     blocked_set = log_state.blocked_companies
+    blocked_roots = log_state.blocked_roots
     prior_ids_map = _prior_ids_map(log_state)
     try:
         applied_companies = (log_state.window_status().get(
@@ -1047,7 +1138,13 @@ def _record_impl(form: dict, log_path: Path = LOG_PATH,
         screen = None
         old_company_fallback = False
         fallback_trigger = None
-        if _norm_company in blocked_set:
+        # Screen 1 matches through state.blocked_name_match: the
+        # exact blocked name OR a blocked company's root (Dec 23,
+        # 2026) — a name variant of a blocked company ("MISUMI"
+        # for blocked "MISUMI USA") is declined on sight exactly
+        # like the listed spelling.
+        if state_mod.blocked_name_match(raw["company"], blocked_set,
+                                        blocked_roots):
             screen = "blocked"
         elif not raw.get("wu_directed") and \
                 _norm_company in applied_companies:
@@ -1310,7 +1407,8 @@ def _record_impl(form: dict, log_path: Path = LOG_PATH,
                     {"company": item["company"],
                      "source": gate.get("source"),
                      "total": total, "india": india, "pct": pct,
-                     "id": iid})
+                     "id": iid,
+                     "block_root": raw.get("block_root")})
         else:
             alert_txt = (" — ALERT BAND (alert the user)"
                          if verdict == "PASS_ALERT" else "")

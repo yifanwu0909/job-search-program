@@ -134,7 +134,8 @@ def classify_title(title: str, allow_groups: dict) -> str | None:
 def validate_targets(packet, hiring_cfg: dict, blocked_keys,
                      exclude: dict | None = None,
                      fallback_cfg: dict | None = None,
-                     pool_verdict: str | None = None) -> dict:
+                     pool_verdict: str | None = None,
+                     blocked_roots=None) -> dict:
     """Validate one contacto packet. Returns accepted/rejected lists.
 
     Raises ValueError on a malformed packet (no targets list) — the
@@ -272,8 +273,12 @@ def validate_targets(packet, hiring_cfg: dict, blocked_keys,
         if "linkedin.com/in/" not in link:
             refuse("not_a_linkedin_profile_link")
             continue
-        from state import normalize_company
-        if normalize_company(company) in blocked:
+        from state import blocked_name_match
+        # Exact blocked name OR a blocked company's root (Dec 23,
+        # 2026 — state.blocked_name_match): a name variant of a
+        # blocked company is refused here exactly like the listed
+        # spelling.
+        if blocked_name_match(company, blocked, blocked_roots or ()):
             refuse("blocked_company")
             continue
         group = classify_title(title, allow_groups)

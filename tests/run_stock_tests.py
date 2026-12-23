@@ -23,6 +23,15 @@ Coverage:
       bar is NOT a duplicate — it stocks fresh with restock_of set;
       a still-below-bar figure stays a duplicate; a gate skip stays a
       duplicate at any figure.
+  (o) BLOCK ROOTS (Dec 23, 2026): an India-majority block may carry a
+      "block_root" — the bullet lands with a "(block root: ...)"
+      annotation, the parser reads the root back, and screen 1 then
+      drops the blocked company's NAME VARIANTS (bare name, other
+      suffixes) as DROPPED_BLOCKED_COMPANY, while a company that
+      merely contains the root string ("Rootcom") and unrelated
+      companies still pass screen 1. An invalid root (not the
+      company's own leading tokens) is dropped; the block itself
+      still lands, unwidened.
 """
 from __future__ import annotations
 
@@ -893,6 +902,90 @@ def main() -> int:
                   and stocked_data.get("10001", {}).get(
                       "company") == "Fiveco",
                   str(out))
+
+        # (o) BLOCK ROOTS (Dec 23, 2026 — the MISUMI leak: Wu's
+        # "Block it" needed three separate exact-name blocks in one
+        # night because each new spelling — MISUMI USA, MISUMI
+        # Americas, bare MISUMI — missed the standing blocks). A
+        # block may carry a root; screen 1 matches a candidate whose
+        # normalized name starts with the root as whole tokens.
+        def screen_form(company):
+            return {"company": company, "role": "Data Scientist",
+                    "source": "LINKEDIN",
+                    "url": "https://example.com/"
+                           + company.lower().replace(" ", "-"),
+                    "gate": {"screen_only": True}}
+
+        out = stock.record({"items": [
+            item("Rootco USA", "Data Scientist", total=2000,
+                 india=1200, block_root="rootco")]}, log_path=log)
+        rec = out["recorded"][0] if out["recorded"] else {}
+        st = state_mod.parse_log(str(log))
+        log_text = log.read_text(encoding="utf-8")
+        check("o1 block with a root: skipped, blocked, bullet "
+              "carries the root annotation, parser reads it back",
+              rec.get("state") == "skipped_gate"
+              and out["blocked_companies"] == ["Rootco USA"]
+              and "rootco usa" in st.blocked_companies
+              and "rootco" in st.blocked_roots
+              and "(block root: rootco)" in log_text,
+              str(out))
+
+        for variant in ("Rootco", "Rootco Americas", "Rootco Group"):
+            out = stock.record({"items": [screen_form(variant)]},
+                               log_path=log)
+            rec = out["recorded"][0] if out["recorded"] else {}
+            check(f"o2 variant {variant!r} dropped by screen 1 "
+                  f"via the root",
+                  rec.get("gate") == "DROPPED_BLOCKED_COMPANY"
+                  and rec.get("state") == "skipped_blocked"
+                  and rec.get("verified") is True,
+                  str(out))
+
+        for passer in ("Rootcom", "Unrelated Co"):
+            out = stock.record({"items": [screen_form(passer)]},
+                               log_path=log)
+            errs = " ".join(e.get("error", "")
+                            for e in out.get("errors") or [])
+            check(f"o3 {passer!r} passes screen 1 (a root is a "
+                  f"token prefix, never a substring match)",
+                  not out["recorded"]
+                  and "passed the blacklist and duplication "
+                      "screens" in errs,
+                  str(out))
+
+        out = stock.record({"items": [
+            item("Badroot Inc", "Data Scientist", total=2000,
+                 india=1200, block_root="zzz")]}, log_path=log)
+        st = state_mod.parse_log(str(log))
+        check("o4 invalid root dropped, the block itself lands "
+              "unwidened",
+              out["blocked_companies"] == ["Badroot Inc"]
+              and "badroot inc" in st.blocked_companies
+              and "zzz" not in st.blocked_roots,
+              str(out))
+        out = stock.record({"items": [screen_form("Badroot")]},
+                           log_path=log)
+        errs = " ".join(e.get("error", "")
+                        for e in out.get("errors") or [])
+        check("o5 no widening from a dropped root: the bare "
+              "variant passes screen 1",
+              not out["recorded"]
+              and "passed the blacklist and duplication "
+                  "screens" in errs,
+              str(out))
+
+        m = state_mod.blocked_name_match
+        check("o6 matcher rule: exact / token-prefix / no "
+              "substring / root must lead",
+              m("Rootco USA", {"rootco usa"}, set()) is True
+              and m("Rootco Group", {"rootco usa"},
+                    {"rootco"}) is True
+              and m("Rootco", {"rootco usa"}, {"rootco"}) is True
+              and m("Rootcom", {"rootco usa"}, {"rootco"}) is False
+              and m("The Rootco Co", {"rootco usa"},
+                    {"rootco"}) is False
+              and m("Otherco", {"rootco usa"}, {"rootco"}) is False)
 
     if FAILS:
         print(f"\n{len(FAILS)} FAILURE(S): {FAILS}")
