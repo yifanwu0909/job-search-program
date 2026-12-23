@@ -60,7 +60,11 @@ def main() -> int:
                         # 2026): a status dict from before the source
                         # was added has no careerops target — default
                         # 0, never KeyError.
-                        "careerops": targets.get("careerops", 0)},
+                        "careerops": targets.get("careerops", 0),
+                        # Hiring.cafe / Built In passthrough (the
+                        # user, Dec 22, 2026): same default-0 rule.
+                        "hiringcafe": targets.get("hiringcafe", 0),
+                        "builtin": targets.get("builtin", 0)},
             "verified_by_source": status["verified_counts"],
             "bench": [b["id"] for b in status["bench"]],
             "claimed_unfinished": [c["id"] for c in status["claimed_unfinished"]],
@@ -97,7 +101,8 @@ def main() -> int:
                                  "batch-family run is in flight (the user, "
                                  "Nov 7, 2026). Bench empty means the "
                                  "recovery stocks via external discovery "
-                                 "(Jobright + Indeed + the CareerOps scan) "
+                                 "(Jobright + Indeed + the CareerOps scan "
+                                 "+ Hiring.cafe + Built In) "
                                  "first."
                                  if jobright_only else
                                  "window open, target unmet — launch a fresh "

@@ -33,6 +33,13 @@ window:
     # full 60 on the same terms — ONE shared window total of 60
     # binds; the figures never sum.
     careerops: 60
+    # HIRINGCAFE + BUILTIN (design note): Hiring.cafe and Built
+    # In can be enabled as two more worker discovery sources on
+    # the exact Jobright/Indeed terms (see the discovery block).
+    # Each carries the full 60 on the same terms — ONE shared
+    # window total of 60 binds; the figures never sum.
+    hiringcafe: 60
+    builtin: 60
     # LINKEDIN ALERTS ADDED (design note): LinkedIn job alerts via the
     # daily alert emails are a third discovery source (see the
     # discovery block's linkedin_alert definition and the inbox
@@ -1200,7 +1207,7 @@ discovery:
   # the agent the Jobright/Indeed search rules every time it
   # initiates a worker, not only when the worker asks for a plan.
   in_worker_packet: "discovery_plan (pipeline.py next_order, all packet shapes)"
-  sources: ["JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT"]
+  sources: ["JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN", "LINKEDIN_ALERT"]
   # NEWEST POSTINGS FIRST (design note):
   # discovery screens BOTH sources newest-first — on LinkedIn Jobs use
   # the most-recent sort / date-posted ordering, on Jobright use the
@@ -1229,7 +1236,7 @@ discovery:
   # clause is NOT reinstated (the user did not restate it). LINKEDIN_ALERT
   # is EXEMPT: the daily alert email is itself the window.
   max_posting_age_hours: 24
-  max_posting_age_sources: ["JOBRIGHT", "INDEED", "CAREEROPS"]
+  max_posting_age_sources: ["JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN"]
   # ONE PASS PER SOURCE PER RUN (design note): per worker run,
   # discovery is ONE Jobright pass and ONE Indeed pass — each pass
   # covers that source's three keyword titles, newest-first, to the
@@ -1244,7 +1251,7 @@ discovery:
   # pass-counting is run behavior the code issues but cannot
   # refuse after the fact).
   passes_per_source_per_run: 1
-  passes_per_source_scope: ["JOBRIGHT", "INDEED", "CAREEROPS"]
+  passes_per_source_scope: ["JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN"]
   # CAREEROPS — AN ADDITIONAL WORKER SOURCE (design note): the
   # career-ops SCAN function — the zero-token scanners in the
   # career-ops install (scan-ats-full.mjs, the keyword-first sweep of
@@ -1260,15 +1267,29 @@ discovery:
   careerops_method: career_ops_scan
   careerops_root: "~/workspace/custom-skills/career-ops"
   careerops_portals: "portals.yml in the install root (User Layer) — its title_filter / location_filter / max_posting_age_days mirror this block and answers.yaml job_search"
-  # THE SCAN STEPS — one pass is BOTH steps, run from the install
-  # root: scan-ats-full sweeps the public ATS datasets (Greenhouse,
-  # Lever, Ashby, Workday, iCIMS, BambooHR, Paylocity, Workable)
-  # keyword-first; scan.mjs covers the tracked companies in
-  # portals.yml. --since 1 is the past-24-hours window (below) —
-  # scan-ats-full's own default is 3 days; never rely on it.
+  # THE SCAN STEPS — one pass is ALL FOUR steps, each run as its
+  # OWN bounded exec call through the program's wrapper script
+  # (tools/careerops_scan.sh), which cds to the install root and
+  # applies the scanner env below IN CODE: scan-ats-full sweeps
+  # the public ATS datasets keyword-first; scan.mjs covers the
+  # tracked companies in portals.yml. --since 1 is the
+  # past-24-hours window (below) — scan-ats-full's own default
+  # is 3 days; never rely on it.
+  # SPLIT + BOUNDED (design note): a single unbounded
+  # scan-ats-full step sweeps ~16,000 boards and cannot finish
+  # inside a worker's 600-second bound, so the sweep is three
+  # steps by ATS group: Greenhouse alone (the largest dataset),
+  # Lever+Ashby capped per ATS with --shuffle (the cap rotates,
+  # so coverage accumulates across passes), and the remaining
+  # board sources capped per ATS with --shuffle. Workable is
+  # excluded: its source is a ~140 MB full XML feed whose cold
+  # download alone blows a bounded step, and the unbounded step
+  # never reached it in practice either (it runs last).
   careerops_scanners:
-    - {scanner: "scan-ats-full", command: "node scan-ats-full.mjs --since 1"}
-    - {scanner: "scan", command: "node scan.mjs --since 1"}
+    - {scanner: "scan-ats-full-greenhouse", command: "bash ~/workspace/goals/linkedin-ai-recruiter-outreach-weekly/program/tools/careerops_scan.sh scan-ats-full.mjs --since 1 --ats greenhouse"}
+    - {scanner: "scan-ats-full-lever-ashby", command: "bash ~/workspace/goals/linkedin-ai-recruiter-outreach-weekly/program/tools/careerops_scan.sh scan-ats-full.mjs --since 1 --ats lever,ashby --limit 1500 --shuffle"}
+    - {scanner: "scan-ats-full-boards", command: "bash ~/workspace/goals/linkedin-ai-recruiter-outreach-weekly/program/tools/careerops_scan.sh scan-ats-full.mjs --since 1 --ats workday,icims,bamboohr,paylocity,join --limit 800 --shuffle"}
+    - {scanner: "scan", command: "bash ~/workspace/goals/linkedin-ai-recruiter-outreach-weekly/program/tools/careerops_scan.sh scan.mjs --since 1"}
   # SCAN TITLES + LOCATIONS: derived from answers.yaml job_search
   # in code (discovery.effective_cfg) whenever onboarding wrote a
   # real one; the values below are the fallback the code reads when
@@ -1285,7 +1306,7 @@ discovery:
   #   for v in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy; do
   #     export $v=$(printf %s "${!v}" | sed -E 's#://[^@]*@#://#'); done
   #   CAREER_OPS_TRUST_PROXY_EGRESS=1 node scan-ats-full.mjs --since 1
-  careerops_env: "CAREER_OPS_TRUST_PROXY_EGRESS=1; strip credentials from the http_proxy/https_proxy/HTTP_PROXY/HTTPS_PROXY/ALL_PROXY env vars first (sed -E 's#://[^@]*@#://#')"
+  careerops_env: "applied in code by program/tools/careerops_scan.sh: CAREER_OPS_TRUST_PROXY_EGRESS=1; strip credentials from the http_proxy/https_proxy/HTTP_PROXY/HTTPS_PROXY/ALL_PROXY env vars first (sed -E 's#://[^@]*@#://#')"
   # LINKEDIN KEYWORD SEARCH (design note):
   # LinkedIn discovery uses Jobs SEARCH, not the personalized feed.
   # Run one search per title in linkedin_search_titles with the
@@ -1369,6 +1390,47 @@ discovery:
   # location (Where) field (remote_via: location_field); the CA/WA
   # rows use the location input.
   indeed_searches:
+    - {title: "Your Job Title", location_scope: "Your Locations", location_via: location_field}
+    - {title: "Your Second Job Title", location_scope: "Your Locations", location_via: location_field}
+    - {title: "Your Job Title", location_scope: "Remote", remote_via: location_field}
+    - {title: "Your Second Job Title", location_scope: "Remote", remote_via: location_field}
+  # ──────────────────────────────────────────────────────────────
+  # HIRING.CAFE (design note): a FOURTH worker discovery source,
+  # run on the EXACT Jobright/Indeed terms — a browser keyword
+  # search of hiring.cafe with the same search matrix and the
+  # same two site filters (Date posted = Last 24 hours; Job
+  # type = Full-time). Hiring.cafe scrapes the employer ATS
+  # boards directly and needs no account. Discovery only —
+  # applications always on the employer/ATS site, never through
+  # Hiring.cafe. The location rows use the location field; the
+  # Remote rows set the workplace-type filter to Remote. When
+  # the site offers no last-24-hours date filter or no full-time
+  # job-type filter, the standing fallback applies: screen
+  # newest-first and stop at the first listing older than 24
+  # hours, and note the fallback in the pass packet.
+  hiringcafe_method: keyword_search
+  hiringcafe_date_filter: last_24_hours
+  hiringcafe_job_type_filter: full_time
+  hiringcafe_searches:
+    - {title: "Your Job Title", location_scope: "Your Locations", location_via: location_field}
+    - {title: "Your Second Job Title", location_scope: "Your Locations", location_via: location_field}
+    - {title: "Your Job Title", location_scope: "Remote", remote_via: workplace_type_filter}
+    - {title: "Your Second Job Title", location_scope: "Remote", remote_via: workplace_type_filter}
+  # ──────────────────────────────────────────────────────────────
+  # BUILT IN (design note): a FIFTH worker discovery source, also
+  # on the EXACT Jobright/Indeed terms — a browser keyword search
+  # of builtin.com with the same search matrix and the same two
+  # site filters (Date posted = Last 24 hours; Job type =
+  # Full-time). Browsing Built In search needs no account.
+  # Discovery only — applications always on the employer/ATS
+  # site, never through Built In. The location field takes
+  # "Remote" directly (like Indeed), so all rows go through the
+  # location field. The same no-filter fallback as Hiring.cafe
+  # applies.
+  builtin_method: keyword_search
+  builtin_date_filter: last_24_hours
+  builtin_job_type_filter: full_time
+  builtin_searches:
     - {title: "Your Job Title", location_scope: "Your Locations", location_via: location_field}
     - {title: "Your Second Job Title", location_scope: "Your Locations", location_via: location_field}
     - {title: "Your Job Title", location_scope: "Remote", remote_via: location_field}

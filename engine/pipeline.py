@@ -446,10 +446,15 @@ class Spine:
         # fifth figure on the exact same terms — an ADDITIONAL worker
         # source alongside Jobright and Indeed (her replacement idea
         # was reversed the same day); the total still binds.
+        # HIRINGCAFE + BUILTIN (the user, Dec 22, 2026): two more
+        # figures on the exact same terms — additional worker
+        # sources alongside Jobright and Indeed; the total binds.
         total = base.get("total", linkedin + base["jobright"])
         return {"linkedin": linkedin, "jobright": base["jobright"],
                 "indeed": base.get("indeed", 0),
                 "careerops": base.get("careerops", 0),
+                "hiringcafe": base.get("hiringcafe", 0),
+                "builtin": base.get("builtin", 0),
                 "linkedin_alert": base.get("linkedin_alert", 0),
                 "total": total,
                 "ladder_step": step, "configured": base,
@@ -717,6 +722,8 @@ class Spine:
                        "jobright": targets["total"],
                        "indeed": targets["total"],
                        "careerops": targets["total"],
+                       "hiringcafe": targets["total"],
+                       "builtin": targets["total"],
                        "linkedin_alert": targets["total"]}
         slots = set(ws["company_slots_used"])
         # Diversification ORDER in code (audit fix, Nov 4, 2026): companies
@@ -816,18 +823,20 @@ class Spine:
                 else:
                     checks.append({
                         "check": "linkedin_lane_stopped",
-                        "ok": src in ("JOBRIGHT", "INDEED", "CAREEROPS"),
+                        "ok": src in ("JOBRIGHT", "INDEED", "CAREEROPS",
+                                      "HIRINGCAFE", "BUILTIN"),
                         "detail": "LinkedIn friction — LinkedIn lane "
                                   "stopped; external sources only — "
                                   "Jobright + Indeed + the CareerOps "
                                   "scan (the user, Nov 7, 2026; "
                                   "Indeed added Nov 12, 2026; CareerOps "
-                                  "scan added Nov 16, 2026); the "
+                                  "scan added Nov 16, 2026; Hiring.cafe "
+                                  "+ Built In added Dec 22, 2026); the "
                                   "LinkedIn-alert lane runs separately"})
             tgt = targets.get(src.lower())
             src_open = tgt is not None and counts.get(src, 0) < tgt
             flex_note = ""
-            if (not src_open and src in ("JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT")
+            if (not src_open and src in ("JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN", "LINKEDIN_ALERT")
                     and targets.get("jobright_flex_cover")
                     and counts.get("LINKEDIN", 0) < (targets.get("linkedin")
                                                      or 0)
@@ -968,12 +977,12 @@ class Spine:
                     "lane_restriction": (
                         "LINKEDIN LANE STOPPED (friction) — external "
                         "sources (Jobright + Indeed + the CareerOps "
-                        "scan) plus the "
+                        "scan + Hiring.cafe + Built In) plus the "
                         "LinkedIn-alert lane carry the window: "
                         "no LinkedIn discovery or search, no LinkedIn "
                         "SSO (use Google SSO), no LinkedIn People gate "
                         "checks; stock and fly Jobright-, Indeed-, "
-                        "CareerOps- and "
+                        "CareerOps-, Hiring.cafe-, Built In- and "
                         "LinkedIn-alert-sourced items; Easy Apply is "
                         "allowed ONLY for alert-sourced items reached "
                         "via the daily alert email (the user, Nov 12, 2026: "
@@ -1000,8 +1009,8 @@ class Spine:
                     "claimed_unfinished": [it.id for it in ws["claimed"]],
                     "jobright_only_mode": jobright_only,
                     "discovery_sources": (
-                        ["JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT"] if jobright_only
-                        else ["LINKEDIN", "JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT"])}
+                        ["JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN", "LINKEDIN_ALERT"] if jobright_only
+                        else ["LINKEDIN", "JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN", "LINKEDIN_ALERT"])}
         return {"status": "empty", "reason": "no bench item passes preconditions",
                 "skipped": skipped,
                 "stocking": self.rules.get("stocking"),
@@ -1013,8 +1022,8 @@ class Spine:
                 "claimed_unfinished": [it.id for it in ws["claimed"]],
                 "jobright_only_mode": jobright_only,
                 "discovery_sources": (
-                    ["JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT"] if jobright_only
-                    else ["LINKEDIN", "JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT"])}
+                    ["JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN", "LINKEDIN_ALERT"] if jobright_only
+                    else ["LINKEDIN", "JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE", "BUILTIN", "LINKEDIN_ALERT"])}
 
     # --------------------------------------------------------------- record
     def _enqueue_verify(self, item_id: int, company: str):

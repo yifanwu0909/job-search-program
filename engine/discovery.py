@@ -22,6 +22,17 @@ posting-ID match), (3) the Revelio gate with its LinkedIn fallback.
 The duplicate screen remains the code authority; this program
 remains the only system of record.
 
+HIRINGCAFE + BUILTIN (the user, Dec 22, 2026 — source expansion,
+approved in chat: "Add all three: Hiring.cafe, CareerOps expansion,
+Built In"): Hiring.cafe and Built In (builtin.com) join as FOURTH
+and FIFTH worker sources on the exact Jobright/Indeed terms — the
+same four-search matrix (Senior Data Scientist + Machine Learning
+Engineer at California/Washington and Remote), the same site
+filters (date posted = last 24 hours, job type = Full-time), one
+pass per run, screening only; applications always on the
+employer/ATS site, never through the aggregator. No account is
+needed for either source's search.
+
 This module is the sources' manager:
 
   * SOURCES — the registry of the live sources, built from
@@ -66,8 +77,10 @@ from pathlib import Path
 
 from state import CT
 
-WORKER_SOURCES = ("JOBRIGHT", "INDEED", "CAREEROPS")
-ALL_SOURCES = ("JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT")
+WORKER_SOURCES = ("JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE",
+                  "BUILTIN")
+ALL_SOURCES = ("JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE",
+               "BUILTIN", "LINKEDIN_ALERT")
 
 
 def _real_strings(values) -> list[str]:
@@ -114,10 +127,18 @@ def effective_cfg(rules: dict, answers: dict | None = None) -> dict:
 
     cfg["jobright_searches"] = rows("work_model_filter")
     cfg["indeed_searches"] = rows("location_field")
+    # HIRINGCAFE + BUILTIN (the user, Dec 22, 2026 — source
+    # expansion): the same onboarding-derived matrices on the same
+    # terms; Hiring.cafe expresses Remote with its workplace-type
+    # filter, Built In with its location field (like Indeed).
+    cfg["hiringcafe_searches"] = rows("workplace_type_filter")
+    cfg["builtin_searches"] = rows("location_field")
     job_type = "part_time" if "part" in str(
         js.get("employment_type") or "").lower() else "full_time"
     cfg["jobright_job_type_filter"] = job_type
     cfg["indeed_job_type_filter"] = job_type
+    cfg["hiringcafe_job_type_filter"] = job_type
+    cfg["builtin_job_type_filter"] = job_type
     cfg["careerops_titles"] = titles
     cfg["careerops_locations"] = locations
     cfg["careerops_job_type"] = job_type
@@ -179,6 +200,53 @@ def build_plan(rules: dict, source: str | None = None,
         "max_posting_age_hours": cfg.get("max_posting_age_hours"),
         "screening_only": True,
         "apply_route": "employer/ATS site — never through Indeed",
+        "card_cap_per_pass": 50,
+        "instructions": [
+            "Run ONLY the searches listed, each with BOTH site filters set first (Remote goes in the location field).",
+            "Screen newest-first; stop at the 24-hour boundary.",
+            "Return candidates as stock forms; return the pass packet to `spine.py discovery record`.",
+        ],
+    }
+    # HIRINGCAFE + BUILTIN (the user, Dec 22, 2026 — "Add all
+    # three: Hiring.cafe, CareerOps expansion, Built In"): two more
+    # browser keyword-search sources on the EXACT Jobright/Indeed
+    # terms — same four-search matrix, same site filters (date
+    # posted = last 24 hours, job type = Full-time), one pass per
+    # run, screening only, applications always on the employer/ATS
+    # site. Hiring.cafe (hiring.cafe) scrapes the ATS boards
+    # directly and needs no account; Built In (builtin.com) is
+    # browsed without an account.
+    plans["HIRINGCAFE"] = {
+        "source": "HIRINGCAFE",
+        "kind": "worker_pass",
+        "method": cfg.get("hiringcafe_method"),
+        "passes_per_run": cfg.get("passes_per_source_per_run"),
+        "searches": _search_rows(cfg, "hiringcafe_searches"),
+        "filters": {"date_posted": cfg.get("hiringcafe_date_filter"),
+                    "job_type": cfg.get("hiringcafe_job_type_filter")},
+        "newest_first": cfg.get("newest_first"),
+        "max_posting_age_hours": cfg.get("max_posting_age_hours"),
+        "screening_only": True,
+        "apply_route": "employer/ATS site — never through Hiring.cafe",
+        "card_cap_per_pass": 50,
+        "instructions": [
+            "Run ONLY the searches listed, each with BOTH site filters set first (Remote rows set the workplace-type filter to Remote).",
+            "Screen newest-first; stop at the 24-hour boundary.",
+            "Return candidates as stock forms; return the pass packet to `spine.py discovery record`.",
+        ],
+    }
+    plans["BUILTIN"] = {
+        "source": "BUILTIN",
+        "kind": "worker_pass",
+        "method": cfg.get("builtin_method"),
+        "passes_per_run": cfg.get("passes_per_source_per_run"),
+        "searches": _search_rows(cfg, "builtin_searches"),
+        "filters": {"date_posted": cfg.get("builtin_date_filter"),
+                    "job_type": cfg.get("builtin_job_type_filter")},
+        "newest_first": cfg.get("newest_first"),
+        "max_posting_age_hours": cfg.get("max_posting_age_hours"),
+        "screening_only": True,
+        "apply_route": "employer/ATS site — never through Built In",
         "card_cap_per_pass": 50,
         "instructions": [
             "Run ONLY the searches listed, each with BOTH site filters set first (Remote goes in the location field).",
@@ -265,7 +333,9 @@ def _save_state(state_path: Path, data: dict) -> None:
 
 def _matrix_keys(cfg: dict, source: str) -> set:
     key = {"JOBRIGHT": "jobright_searches",
-           "INDEED": "indeed_searches"}[source]
+           "INDEED": "indeed_searches",
+           "HIRINGCAFE": "hiringcafe_searches",
+           "BUILTIN": "builtin_searches"}[source]
     return {(r.get("title"), r.get("location_scope"))
             for r in cfg.get(key) or []}
 

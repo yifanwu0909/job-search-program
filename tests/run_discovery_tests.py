@@ -62,9 +62,9 @@ def main() -> int:
           "program/state" not in str(state))
 
     plans = disc.build_plan(rules)
-    check("p: plan covers exactly the four sources",
+    check("p: plan covers exactly the six sources",
           set(plans) == {"JOBRIGHT", "INDEED", "CAREEROPS",
-                         "LINKEDIN_ALERT"})
+                         "HIRINGCAFE", "BUILTIN", "LINKEDIN_ALERT"})
     check("p: Jobright plan carries the 4-search matrix and both "
           "site filters",
           len(plans["JOBRIGHT"]["searches"]) == 4
@@ -87,18 +87,59 @@ def main() -> int:
               and plans[s]["screening_only"] is True
               and "employer/ATS" in plans[s]["apply_route"]
               for s in ("JOBRIGHT", "INDEED")))
+    # HIRINGCAFE + BUILTIN (the user, Dec 22, 2026): the two new
+    # browser sources ride the EXACT Jobright/Indeed terms.
+    check("p: Hiring.cafe plan carries the 4-search matrix and both "
+          "site filters",
+          len(plans["HIRINGCAFE"]["searches"]) == 4
+          and plans["HIRINGCAFE"]["filters"] ==
+          {"date_posted": "last_24_hours", "job_type": "full_time"})
+    check("p: Built In plan carries the 4-search matrix and both "
+          "site filters",
+          len(plans["BUILTIN"]["searches"]) == 4
+          and plans["BUILTIN"]["filters"] ==
+          {"date_posted": "last_24_hours", "job_type": "full_time"})
+    check("p: Hiring.cafe remote rows ride the workplace-type "
+          "filter, Built In remote rows the location field",
+          plans["HIRINGCAFE"]["searches"][2]["remote_via"] ==
+          "workplace_type_filter"
+          and plans["BUILTIN"]["searches"][2]["remote_via"] ==
+          "location_field")
+    check("p: the new browser sources are one pass per run, "
+          "screening only, employer-site applications, and their "
+          "search matrices equal the Jobright matrix",
+          all(plans[s]["passes_per_run"] == 1
+              and plans[s]["screening_only"] is True
+              and "employer/ATS" in plans[s]["apply_route"]
+              for s in ("HIRINGCAFE", "BUILTIN"))
+          and {(r["title"], r["location_scope"])
+               for r in plans["HIRINGCAFE"]["searches"]}
+          == {(r["title"], r["location_scope"])
+              for r in plans["JOBRIGHT"]["searches"]}
+          == {(r["title"], r["location_scope"])
+              for r in plans["BUILTIN"]["searches"]})
     co = plans["CAREEROPS"]
     check("p: CareerOps plan is the ATS scan from the install root",
           co["kind"] == "worker_pass"
           and co["method"] == "career_ops_scan"
           and co["install_root"].endswith("career-ops")
           and "portals.yml" in co["portals_config"])
-    check("p: scan steps are scan-ats-full then scan, both --since 1 "
-          "(the past-24-hours window, never widened)",
+    check("p: scan steps are the bounded Dec 22, 2026 split — "
+          "greenhouse, lever+ashby, boards, then the tracked scan — "
+          "every command --since 1 (the past-24-hours window, "
+          "never widened) and routed through the wrapper that "
+          "applies the scanner env in code",
           [s["scanner"] for s in co["scan_steps"]] ==
-          ["scan-ats-full", "scan"]
+          ["scan-ats-full-greenhouse", "scan-ats-full-lever-ashby",
+           "scan-ats-full-boards", "scan"]
           and all("--since 1" in s["command"]
-                  for s in co["scan_steps"]))
+                  for s in co["scan_steps"])
+          and all("careerops_scan.sh" in s["command"]
+                  for s in co["scan_steps"])
+          and all("--ats" in s["command"]
+                  for s in co["scan_steps"][:3])
+          and all("--shuffle" in s["command"]
+                  for s in co["scan_steps"][1:3]))
     check("p: scan titles are the job-search titles (plain 'Data "
           "Scientist' is not a scan title)",
           co["titles"] == ["Senior Data Scientist",
@@ -229,6 +270,39 @@ def main() -> int:
           cov["sources"]["CAREEROPS"] ==
           {"passes": 2, "cards_seen": 59, "candidates": 3,
            "last_run_id": "run-B"})
+
+    # --- HIRINGCAFE + BUILTIN passes (the user, Dec 22, 2026):
+    # the two new sources record passes on the same terms as
+    # Jobright/Indeed — full matrix required, one pass per run.
+    for src in ("HIRINGCAFE", "BUILTIN"):
+        src_matrix = [{"title": r["title"],
+                       "location_scope": r["location_scope"]}
+                      for r in plans[src]["searches"]]
+        src_packet = {"source": src, "run_id": "run-A",
+                      "searches_done": src_matrix, "cards_seen": 12,
+                      "candidates": 2}
+        src_row = disc.record_pass(state, src_packet, rules)
+        check(f"r: a full-matrix {src} pass records",
+              src_row["source"] == src
+              and src_row["cards_seen"] == 12)
+        try:
+            disc.record_pass(state, src_packet, rules)
+            check(f"r: second {src} pass for same run REFUSED "
+                  "(one-pass rule in code)", False)
+        except ValueError:
+            check(f"r: second {src} pass for same run REFUSED "
+                  "(one-pass rule in code)", True)
+        try:
+            disc.record_pass(state, {**src_packet, "run_id": "run-C",
+                                     "searches_done": src_matrix[:2]},
+                             rules)
+            check(f"r: incomplete {src} matrix refused", False)
+        except ValueError:
+            check(f"r: incomplete {src} matrix refused", True)
+    cov = disc.coverage(state, day=row["day"])
+    check("s: coverage counts the new sources too",
+          cov["sources"]["HIRINGCAFE"]["passes"] == 1
+          and cov["sources"]["BUILTIN"]["passes"] == 1)
 
     # --- DUPLICATE SCREEN PROOFS for the CAREEROPS source (the
     # user, Nov 16, 2026: "Still verify for duplicate"). The screens

@@ -22,7 +22,8 @@ next order.
    substitute another item. If it returns a friction refusal (status
    "stopped" — a full-stop friction flag), STOP all work, record the friction, and Finish — no chat alert (alerts rule: friction needs no action from the user). APPLICATIONS NEVER TOUCH LINKEDIN
    (standing strategy): discovery and applications run through Jobright,
-   Indeed, the CareerOps scan, and external employer/ATS sites ONLY — no
+   Indeed, the CareerOps scan, Hiring.cafe, Built In, and external
+   employer/ATS sites ONLY — no
    LinkedIn discovery or search of any kind, no LinkedIn SSO (use Google
    SSO on portals), no LinkedIn sign-in of any kind in batch work. The
    one exception is the alert-email lane, which the daily inbox check
@@ -33,7 +34,8 @@ next order.
    and keep going as usual. If it says complete or closed, go to
    Closeout, then Finish. If it returns a pacing hold or the bench is
    empty / discovery, run the ONE discovery round (below): ONE Jobright
-   pass, ONE Indeed pass and ONE CareerOps scan pass — never a second
+   pass, ONE Indeed pass, ONE CareerOps scan pass, ONE Hiring.cafe pass
+   and ONE Built In pass — never a second
    round in this run. Then ask ONCE more; if there is still no
    application order (a pacing hold included), Finish — a later
    guardian-launched worker re-covers the rolling 24-hour window.
@@ -118,17 +120,41 @@ JOBRIGHT + INDEED — site mechanics:
   checkpoint, or rejected credential on a source parks THAT source for
   the session (not friction).
 
+HIRINGCAFE + BUILTIN — site mechanics (added Dec 22, 2026):
+- Same discipline as Jobright/Indeed: set the site's OWN filters
+  first, every search — date posted = past 24 hours AND job type =
+  Full-time; the filtered set IS the scan. If a filter control cannot
+  be found or set, fall back to newest-first + the boundary stop and
+  NOTE the fallback in your report — never silently scan unfiltered.
+- Hiring.cafe (hiring.cafe): no account, nothing to sign in to.
+  Express Remote with the workplace-type filter; California/Washington
+  go in the location field.
+- Built In (builtin.com): browsing search needs no account. Type
+  "Remote" into the location field, like Indeed; California/Washington
+  in the location field.
+- Screening only — never apply through Hiring.cafe or Built In; follow
+  the posting to the employer/ATS site and apply there.
+
 CAREEROPS SCAN — script mechanics:
-- Run from the install root the plan names, with the scanner env the
-  plan carries. Run BOTH steps in the plan's order, always with `--since 1` (the
+- Run the steps EXACTLY as the plan's commands give them — every
+  command goes through the program's wrapper script
+  (tools/careerops_scan.sh), which cds to the install root and applies
+  the scanner env IN CODE (proxy credentials stripped;
+  CAREER_OPS_TRUST_PROXY_EGRESS=1). Never run node on a scanner
+  directly, and never re-apply the env by hand — running without the
+  wrapper is how the Dec 22, 2026 passes failed every target with a
+  proxy-credential error. Run ALL steps in the plan's order, always with `--since 1` (the
   past-24-hours window) — never a scanner's wider default. New matches
   land in the install's data/pipeline.md (Pending) and print with
   company, title, URL,
   location, posting date (pay when the feed provides it).
-- The scan is ONE bounded exec call under the same wall-clock return-by
-  discipline as a browser pass. If a step errors, record the pass with
-  the matches you got, name the failed step, and move on — never retry
-  it in a loop.
+- Run each step as its OWN bounded exec call under the same
+  wall-clock return-by discipline as a browser pass — the split steps
+  are sized to finish in ~1-4 minutes each (the old single unbounded
+  sweep of ~16,000 boards could not finish inside 600 seconds and
+  died mid-run all day Dec 22, 2026). If a step errors, record the
+  pass with the matches you got, name the failed step, and move on —
+  never retry it in a loop.
 
 LINKEDIN ALERTS: the daily inbox check owns this lane — do not run an
 alert pass from a batch worker. If a packet ever hands you alert work,

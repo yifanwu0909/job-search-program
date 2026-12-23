@@ -28,8 +28,10 @@ Verdicts:
                   bench (Jobright + Indeed — Indeed added on the
                   exact Jobright rules); since Nov 16, 2026 the
                   CareerOps scan bench counts too (CAREEROPS added
-                  as a third external source); the verdict name is
-                  unchanged.
+                  as a third external source); since Dec 22, 2026
+                  the Hiring.cafe and Built In benches count too
+                  (HIRINGCAFE + BUILTIN, added on the same terms);
+                  the verdict name is unchanged.
 
 Usage: python3 bench_check.py [--date YYYY-MM-DD]
 Prints ONE JSON verdict line. Exit 3 on RESTOCK_NEEDED, else 0.
@@ -83,7 +85,8 @@ def verdict_for(status: dict, rules: dict, now: datetime) -> dict:
         # friction).
         bench = [b for b in bench
                  if (b.get("source") or "").upper()
-                 in ("JOBRIGHT", "INDEED", "CAREEROPS", "LINKEDIN_ALERT")]
+                 in ("JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE",
+                     "BUILTIN", "LINKEDIN_ALERT")]
         base = {**base, "bench_count": len(bench),
                 "bench": [b["id"] for b in bench],
                 "jobright_only": True}
@@ -97,16 +100,18 @@ def verdict_for(status: dict, rules: dict, now: datetime) -> dict:
         return {**base, "verdict": "RESTOCK_NEEDED_JOBRIGHT",
                 "detail": "LinkedIn lane stopped by friction; external "
                           "bench (Jobright + Indeed + CareerOps scan + "
-                          "LinkedIn alerts) "
+                          "Hiring.cafe + Built In + LinkedIn alerts) "
                           "at/below the low "
                           "watermark while the "
                           "target is unmet — trigger a guardian pass; "
                           "workers restock from the external sources "
                           "only — JOBRIGHT + INDEED + CAREEROPS + "
+                          "HIRINGCAFE + BUILTIN + "
                           "LINKEDIN_ALERT (the user, "
                           "Nov 7, 2026; Indeed + LinkedIn alerts added "
                           "Nov 12, 2026; CareerOps scan added "
-                          "Nov 16, 2026)"}
+                          "Nov 16, 2026; Hiring.cafe + Built In "
+                          "added Dec 22, 2026)"}
     if len(bench) <= watermark and len(bench) < remaining:
         return {**base, "verdict": "RESTOCK_NEEDED",
                 "detail": "bench at/below the low watermark while the "

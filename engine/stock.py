@@ -153,7 +153,7 @@ LOG_PATH = GOAL / "hidden_files" / "outreach-log.md"
 RULES_PATH = BASE / "config" / "rules.yaml"
 ANSWERS_PATH = BASE / "config" / "answers.yaml"
 MARKER = "(Recorded by stock program.)"
-SOURCES = ("LINKEDIN", "JOBRIGHT", "INDEED", "LINKEDIN_ALERT", "CAREEROPS")
+SOURCES = ("LINKEDIN", "JOBRIGHT", "INDEED", "LINKEDIN_ALERT", "CAREEROPS", "HIRINGCAFE", "BUILTIN")
 
 # Host -> ATS name, computed from the apply URL the form carries —
 # a data operation on a URL, never a read of prose.
@@ -236,7 +236,8 @@ RETURN FORM — stock.py record takes a JSON file of this shape:
       "role": "Machine Learning Engineer",       // required, exact title
       "source": "JOBRIGHT",                      // LINKEDIN | JOBRIGHT |
                                                  //   INDEED | LINKEDIN_ALERT |
-                                                 //   CAREEROPS
+                                                 //   CAREEROPS | HIRINGCAFE |
+                                                 //   BUILTIN
                                                  //   (the user, Nov 12, 2026 —
                                                  //   Indeed a discovery
                                                  //   source on the exact
@@ -248,6 +249,13 @@ RETURN FORM — stock.py record takes a JSON file of this shape:
                                                  //   alongside Jobright and
                                                  //   Indeed, never a
                                                  //   replacement;
+                                                 //   HIRINGCAFE + BUILTIN
+                                                 //   added Dec 22, 2026 —
+                                                 //   Hiring.cafe and
+                                                 //   Built In as additional
+                                                 //   browser sources on
+                                                 //   the exact Jobright /
+                                                 //   Indeed terms;
                                                  //   LINKEDIN_ALERT =
                                                  //   LinkedIn job alerts
                                                  //   via the daily alert
@@ -260,7 +268,8 @@ RETURN FORM — stock.py record takes a JSON file of this shape:
                                                  //   age when the source shows
                                                  //   it (or "posted_text":
                                                  //   "2 days ago"). JOBRIGHT /
-                                                 //   INDEED / CAREEROPS stocks
+                                                 //   INDEED / CAREEROPS /
+                                                 //   HIRINGCAFE / BUILTIN stocks
                                                  //   whose KNOWN
                                                  //   age exceeds discovery
                                                  //   .max_posting_age_hours (24)

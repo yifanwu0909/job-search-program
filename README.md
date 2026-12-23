@@ -61,7 +61,7 @@ The full running order, step by step: <a href="docs/detailed-documentation.md#ho
 
 Design principle: **code decides and tracks, Muse does the legwork.** The code is the air traffic control tower, and each Muse agent is an individual aircraft: the tower assigns every mission and keeps the record, and each plane flies only the mission it was given.
 
-- 🌐 Searches <a href="https://jobright.ai" target="_blank" rel="noopener">Jobright</a> and Indeed each morning for **postings from the last 24 hours**, runs the free **career-ops scan** over the public ATS boards on the same 24-hour window, and takes in your LinkedIn job alert emails.
+- 🌐 Searches <a href="https://jobright.ai" target="_blank" rel="noopener">Jobright</a>, Indeed, <a href="https://hiring.cafe" target="_blank" rel="noopener">Hiring.cafe</a> and <a href="https://builtin.com" target="_blank" rel="noopener">Built In</a> each morning for **postings from the last 24 hours**, runs the free **career-ops scan** over the public ATS boards on the same 24-hour window, and takes in your LinkedIn job alert emails.
 - 🔍 Screens every posting before opening it: your **block list**, companies you **already applied to**, and a **company gate** (more on that below).
 - 📝 Builds a **tailored resume** for each posting from your base resume, then applies on the employer's own site.
 - ✅ Verifies each submission: the **confirmation email** in your Gmail, or the success message the site shows.
@@ -94,7 +94,7 @@ Download the Muse desktop app and install the Muse browser extension. Muse then 
 
 </details>
 
-Indeed, the career-ops scan, LinkedIn job alerts, and Revelio are free. So are Gmail, Google Calendar, and Google Tasks. There are no per-application fees.
+Indeed, Hiring.cafe, Built In, the career-ops scan, LinkedIn job alerts, and Revelio are free. So are Gmail, Google Calendar, and Google Tasks. There are no per-application fees.
 
 ## Your part
 
@@ -130,7 +130,7 @@ After all, this workflow saves you **90% of the load** of job hunting. This part
 - Your targets: job titles, locations or remote, and the lowest pay you will accept for onsite and for remote roles.
 - A block list: companies you will never apply to.
 - Reply rules: what to accept, what to decline, and when a conversation should come back to you.
-- Accounts: LinkedIn with Premium Career, Jobright, Indeed, and a Gmail account connected for mail, calendar, and tasks.
+- Accounts: LinkedIn with Premium Career, Jobright, Indeed, and a Gmail account connected for mail, calendar, and tasks. (Hiring.cafe and Built In search need no account.)
 - Two times a day when you can tap approvals and solve captchas.
 
 The longer version, with why each item is needed, is in <a href="docs/getting-started.md" target="_blank" rel="noopener">docs/getting-started.md</a>.

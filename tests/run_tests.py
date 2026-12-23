@@ -1043,15 +1043,22 @@ def main() -> int:
           "total still 60",
           _tg.get("linkedin_alert") == 60 and _tg.get("total") == 60,
           str(_tg))
+    check("new sources: effective targets carry hiringcafe + "
+          "builtin at 60 each, total still 60 (the user, "
+          "Dec 22, 2026)",
+          _tg.get("hiringcafe") == 60 and _tg.get("builtin") == 60
+          and _tg.get("total") == 60,
+          str(_tg))
 
     # --- Past-24-hours scan window (the user, Nov 12, 2026): config
     # carries the window for JOBRIGHT + INDEED only.
     _disc = (copy_sp.rules.get("discovery") or {})
     check("24h scan window: config carries 24h for "
-          "JOBRIGHT+INDEED+CAREEROPS",
+          "JOBRIGHT+INDEED+CAREEROPS+HIRINGCAFE+BUILTIN",
           _disc.get("max_posting_age_hours") == 24
           and _disc.get("max_posting_age_sources")
-          == ["JOBRIGHT", "INDEED", "CAREEROPS"],
+          == ["JOBRIGHT", "INDEED", "CAREEROPS", "HIRINGCAFE",
+              "BUILTIN"],
           str({k: _disc.get(k) for k in
                ("max_posting_age_hours", "max_posting_age_sources")}))
     check("site filters: config carries the date + full-time "
@@ -1063,6 +1070,16 @@ def main() -> int:
           str({k: _disc.get(k) for k in
                ("jobright_date_filter", "jobright_job_type_filter",
                 "indeed_date_filter", "indeed_job_type_filter")}))
+    check("site filters: config carries the date + full-time "
+          "directives for Hiring.cafe + Built In too (the user, "
+          "Dec 22, 2026)",
+          _disc.get("hiringcafe_date_filter") == "last_24_hours"
+          and _disc.get("hiringcafe_job_type_filter") == "full_time"
+          and _disc.get("builtin_date_filter") == "last_24_hours"
+          and _disc.get("builtin_job_type_filter") == "full_time",
+          str({k: _disc.get(k) for k in
+               ("hiringcafe_date_filter", "hiringcafe_job_type_filter",
+                "builtin_date_filter", "builtin_job_type_filter")}))
 
     # --- Search matrix (the user, Nov 12, 2026): exactly four structured
     # searches per external source; plain "Data Scientist" is gone
@@ -1074,7 +1091,9 @@ def main() -> int:
                ("Senior Data Scientist", "Remote"),
                ("Machine Learning Engineer", "Remote")]
     for _src_key, _remote_via in (("jobright", "work_model_filter"),
-                                  ("indeed", "location_field")):
+                                  ("indeed", "location_field"),
+                                  ("hiringcafe", "workplace_type_filter"),
+                                  ("builtin", "location_field")):
         _searches = _disc.get(f"{_src_key}_searches") or []
         check(f"search matrix: {_src_key} carries exactly the four "
               f"matrix searches",

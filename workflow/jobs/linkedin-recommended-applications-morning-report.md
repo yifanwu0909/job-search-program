@@ -19,6 +19,8 @@ Morning report for the user on the LinkedIn Recommended applications batch — s
 
 WHAT TO DO: read the outreach log at ~/workspace/goals/YOUR-GOAL/hidden_files/outreach-log.md. Do NOT open LinkedIn or apply to anything; this job only reports what the log records.
 
+SOURCE EXPANSION NOTE (Dec 22, 2026): Hiring.cafe (HIRINGCAFE) and Built In (BUILTIN) are discovery sources from Dec 22, 2026, on the same terms as Jobright/Indeed — when a window's per-source counts are stated anywhere in this report, include the Hiring.cafe and Built In counts from the program's verified_by_source alongside LinkedIn, Jobright, Indeed, CareerOps and LinkedIn alerts; the shared window total is unchanged.
+
 BATCH SELECTION — DEFERRAL FIX (Oct 31, 2026 audit fix 2): Do NOT limit this report to only the batch that started yesterday morning, and do NOT defer a closed batch to "tomorrow" without tracking it — under the old logic a deferred batch was never re-reported.
 (a) FIRST scan the outreach log for ANY batch section that contains a "BATCH CLOSED" marker but no "MORNING REPORT DELIVERED" marker. Those are unreported closed batches.
 (b) If the just-closed batch (the batch that started yesterday morning ~8:23 AM CT and ran a full 24 hours, closing ~8:23 AM CT today) is available, report it. If the just-closed batch is unavailable or still closing (its section exists but has no final count / no "BATCH CLOSED" marker yet), report the OLDEST unreported closed batch instead. If there is no unreported closed batch and the just-closed batch is still closing, say in one line that the batch is still closing and its full report will come tomorrow — do not invent results. This fallback keeps any previously deferred closed batch from being lost.

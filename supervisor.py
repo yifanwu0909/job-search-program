@@ -407,6 +407,11 @@ def verdict_for(status: dict, rules: dict, now: datetime,
                         # CareerOps passthrough (the user, Nov 16,
                         # 2026): same default-0 rule as Indeed.
                         "careerops": targets.get("careerops", 0),
+                        # Hiring.cafe / Built In passthrough (the
+                        # user, Dec 22, 2026): same default-0 rule
+                        # as Indeed.
+                        "hiringcafe": targets.get("hiringcafe", 0),
+                        "builtin": targets.get("builtin", 0),
                         # LinkedIn-alert passthrough (the user, Nov 12,
                         # 2026): same default-0 rule as Indeed.
                         "linkedin_alert": targets.get(
@@ -488,11 +493,13 @@ def verdict_for(status: dict, rules: dict, now: datetime,
                 "template": "program/worker_template.md",
                 "detail": ("LinkedIn lane stopped by friction — "
                            "the external sources (Jobright + Indeed + "
-                           "the CareerOps scan) "
+                           "the CareerOps scan + Hiring.cafe + "
+                           "Built In) "
                            "and the LinkedIn-alert lane "
                            "carry the window (the user, Nov 7, 2026; Indeed "
                            "and LinkedIn alerts added Nov 12, 2026; "
-                           "CareerOps scan added Nov 16, 2026): "
+                           "CareerOps scan added Nov 16, 2026; "
+                           "Hiring.cafe + Built In added Dec 22, 2026): "
                            "work remains and "
                            "worker slots are "
                            "free — the guardian claims each launch, "

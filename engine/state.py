@@ -393,7 +393,7 @@ class Item:
     id: int
     company: str = ""
     role: str = ""
-    source: str = ""               # LINKEDIN | JOBRIGHT | INDEED | LINKEDIN_ALERT | CAREEROPS | ""
+    source: str = ""               # LINKEDIN | JOBRIGHT | INDEED | LINKEDIN_ALERT | CAREEROPS | HIRINGCAFE | BUILTIN | ""
     events: list = field(default_factory=list)   # (line_no, ts, kind, detail)
     gate: str = ""                 # pass | alert | fail | ""
     resume_file: str = ""
@@ -530,7 +530,7 @@ IDENTITY_HEADS = (
 RANGE_RE = re.compile(r"#(\d+)\s*[–—-]\s*#?(\d+)")  # unbounded, same Dec 22, 2026 fix as ITEM_RE
 PDF_RE = re.compile(r"([\w][\w.\-]*\.pdf)")
 LINKEDIN_ID_RE = re.compile(r"LinkedIn(?: job)? (\d{10})|jobs/view/(\d{10})")
-SOURCE_TAG_RE = re.compile(r"SOURCE TAG: (LINKEDIN_ALERT|LINKEDIN|JOBRIGHT|INDEED|CAREEROPS)")
+SOURCE_TAG_RE = re.compile(r"SOURCE TAG: (LINKEDIN_ALERT|LINKEDIN|JOBRIGHT|INDEED|CAREEROPS|HIRINGCAFE|BUILTIN)")
 
 
 def expand_ranges(text: str) -> set[int]:
